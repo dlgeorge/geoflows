@@ -18,7 +18,7 @@ import string
 import numpy
 from numpy import *
 
-import iotools as iotools
+import geoflows.iotools as iotools
 
 
 # ==============================================================================

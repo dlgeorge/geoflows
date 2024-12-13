@@ -37,8 +37,8 @@ import string
 
 import numpy as np
 
-import fixdata as fixdata
-import iotools as iotools
+import geoflows.fixdata as fixdata
+import geoflows.iotools as iotools
 
 Rearth = 6367.5e3  # average of polar and equatorial radii
 
