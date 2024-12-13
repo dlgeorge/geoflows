@@ -37,8 +37,8 @@ import string
 
 import numpy as np
 
-import dclaw.fixdata as fixdata
-import dclaw.iotools as iotools
+import fixdata as fixdata
+import iotools as iotools
 
 Rearth = 6367.5e3  # average of polar and equatorial radii
 
