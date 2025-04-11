@@ -1551,10 +1551,12 @@ def esriheader(inputfile, outputfile):
     # =========================================================================================
 
 
-def topoboundary(infile):
+def topoboundary(infile,format='cell'):
     """
     simple script to return the boundary coordinates of a topofile.
     useful to quickly calculate the upper extents
+    format: if 'cell' assume cell-centered file (e.g., xll = xllcorner)
+            if 'node' assume node-based: (e.g. xll = xllcenter)
     """
     (fidin, header) = topoheaderread(infile, closefile=False)
 
@@ -1564,12 +1566,71 @@ def topoboundary(infile):
     mx = header["ncols"]
     my = header["nrows"]
 
+    if format not in ['cell', 'node']:
+        raise ValueError("Invalid format. Must be 'cell' or 'node'.")
+
     xur = xll + (mx - 1) * dx
     yur = yll + (my - 1) * dx
+
+    if format=='cell':
+        xur = xur + dx
+        yur = yur + dx
 
     print(("xll = %s, xur = %s, yll = %s, yur = %s" % (xll, xur, yll, yur)))
 
     return [xll, xur, yll, yur]
+
+def extents2topofile(extents,cellsize,filename,nodata_value=-9999,data_value=1.0):
+    """
+    take extents (4 corners of rectangle) and return a dummy dtm-type file with header.
+    useful to preserve or version rectangles as small .asc dtm files for GIS or setrun functions that use
+    such files to calculate boundary extents or plot rectangles etc., w/o using shapefiles
+    Note that extents may be modified (enlarged) to accommodate square cell requirement
+    If cellsize is large for a non-conforming rectangle (ie. height and width are not both divisible by cellsize
+    the result may be larger by up to a cellsize
+
+    extents: [x1,x2,y1,y2]
+    cellsize: will determine ncols, nrows (smaller will more closely approx. non-conforming rectangles)
+    filename: string or handle for output .asc file. will have xllcorner and yllcorner description
+    nodata_value: value put in header
+    data_value: value put for data points (for plotting in GIS, value other than nodata_value is useful)
+    """
+
+    import math
+
+    x1=extents[0]
+    x2=extents[1]
+    y1=extents[2]
+    y2=extents[3]
+
+    xllcorner = x1
+    yllcorner = y1
+
+    ncols = math.ceil((x2-x1)/cellsize)
+    nrows = math.ceil((y2-y1)/cellsize)
+    xu = x1 + ncols*cellsize
+    yu = y1 + nrows*cellsize
+    deltax = xu-x2
+    deltay = yu-y2
+
+    print(f"rectangle enlarged: {deltax:.3f} by {deltay:.3f} units")
+
+    topoheader = {
+        "ncols": ncols,
+        "nrows": nrows,
+        "xll": xllcorner,
+        "yll": yllcorner,
+        "cellsize": cellsize,
+        "nodata_value": 0,
+    }
+
+    file = esriheaderwrite(topoheader,filename,closefile=False)
+    for i in range(nrows):
+        for j in range(ncols):
+            file.write(f"{data_value:.2f} ")
+        file.write("\n")
+
+    file.close()
 
 
 # ==============================================================================

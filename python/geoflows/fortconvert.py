@@ -48,7 +48,8 @@ import string
 
 import numpy as np
 
-import dclaw.topotools as gt
+#import dclaw.topotools as gt
+import geoflows.topotools as gt
 #import dclaw.netcdf_tools as gn
 
 
@@ -516,7 +517,7 @@ def fort2uniform(
                 )
 
             elif topotype == "netcdf":
-                import dclaw.netcdf_tools as gn
+                import geoflows.netcdf_tools as gn
                 outfile = outfortq.replace("fortq.", "fortq_") + ".nc"
                 # this should only change the file name.
 
@@ -1002,7 +1003,7 @@ def fort2griddata_framenumbers(framenumber, fortdir, m=1, bilinear=True):
     """
 
     try:
-        import dclaw.topotools as gt
+        import geoflows.topotools as gt
     except:
         import geoclaw.topotools as gt
 
