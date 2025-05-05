@@ -373,7 +373,48 @@ def scatter2gridded(
     return (X, Y, Z)
     # end scatter2gridded===================================================
 
+# ============================================================================
+def ascheaderwrite(topoheader, outputfile, closefile=True):
 
+    """
+    topoheaderwrite(topoheader,outputfile) opens an ascii topography data file and writes the header
+    using the dictionary "topoheader"
+
+    The header is of the following form with columns containing the topoheader value and key respectively.
+
+         int ncols
+         int nrows
+         float xll
+         float yll
+         float cellsize
+         float nodata_value
+
+
+    if closefile==True: the file is closed. Otherwise return the open file object.
+    """
+    topoheader_ci = {topoheader.lower(): v for k,v in topoheader.items()}
+
+    fout = open(outputfile, "w")
+
+    fout.write("%s %s\n" % ("ncols", topoheader_ci["ncols"]))
+    fout.write("%s %s\n" % ("nrows", topoheader["nrows"]))
+    if "xll" in (k.lower() for k in topoheader):
+        fout.write("%s %s\n" % ("xll", float(topoheader_ci["xll"])))
+        fout.write("%s %s\n" % ("yll", float(topoheader_ci["yll"])))
+    elif "xllcorner" in (k.lower() for k in topoheader):
+        fout.write("%s %s\n" % ("xllcorner", float(topoheader_ci["xllcorner"])))
+        fout.write("%s %s\n" % ("yllcorner", float(topoheader_ci["yllcorner"])))
+    elif "xllcenter" in (k.lower() for k in topoheader):
+        fout.write("%s %s\n" % ("xllcenter", float(topoheader_ci["xllcenter"])))
+        fout.write("%s %s\n" % ("yllcenter", float(topoheader_ci["yllcenter"])))
+
+    fout.write("%s %s\n" % ("cellsize", float(topoheader_ci["cellsize"])))
+    fout.write("%s %s\n" % ("nodata_value", topoheader_ci["nodata_value"]))
+    if closefile:
+        fout.close()
+    else:
+        return fout
+    # end headerwriter=========================================================================
 # ============================================================================
 def topoheaderwrite(topoheader, outputfile, closefile=True):
 
