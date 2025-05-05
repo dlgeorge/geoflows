@@ -1,7 +1,9 @@
 import json
 import csv
 import geopandas as gpd
-from shapely.geometry import Point, mapping, box
+from shapely.geometry import Point, mapping, box, Polygon
+import pandas as pd
+from pathlib import Path
 
 def make_rectangle_gdf_from_json(
     input_json_path,
@@ -343,3 +345,325 @@ def csv_to_json_points(input_csv_path, output_json_path, x_column="x", y_column=
 
     print(f"Saved {len(points)} points to '{output_json_path}'")
 
+#---------------------------------------------------------------------------------
+
+def generate_geojson_from_gridfile(txt_path, geojson_path, crs="EPSG:4326"):
+
+    def parse_line_value(line):
+        """Return the first token before any comment."""
+        return line.split('#')[0].strip().split()[0]
+    with open(txt_path, "r") as f:
+        lines = [line.strip() for line in f if line.strip()]
+
+    # Skip initial comment block (lines starting with #)
+    data_start = 0
+    while lines[data_start].startswith("#"):
+        data_start += 1
+
+    # Parse global values
+    global_var_1 = float(lines[data_start].split()[0])  # num_fgmax_val (ignored)
+    global_var_2 = int(lines[data_start + 1].split()[0])  # number of grids
+    i = data_start + 2
+
+    features = []
+
+    for _ in range(global_var_2):
+        fgno = int(parse_line_value(lines[i])); i += 1
+        tstart_max = float(parse_line_value(lines[i])); i += 1
+        tend_max = float(parse_line_value(lines[i])); i += 1
+        dt_check = float(parse_line_value(lines[i])); i += 1
+        min_level_check = int(parse_line_value(lines[i])); i += 1
+        arrival_tol = float(parse_line_value(lines[i])); i += 1
+        interp_method = int(parse_line_value(lines[i])); i += 1
+        point_style = int(parse_line_value(lines[i])); i += 1
+
+        nx, ny = map(int, lines[i].split()); i += 1
+        x1, y1 = map(float, lines[i].split()); i += 1
+        x2, y2 = map(float, lines[i].split()); i += 1
+
+        dx = (x2 - x1) / nx
+        dy = (y2 - y1) / ny
+
+        # Create rectangle polygon (must close ring)
+        coords = [[x1, y1], [x2, y1], [x2, y2], [x1, y2], [x1, y1]]
+        polygon = Polygon(coords)
+
+        props = {
+            "fgno": fgno,
+            "nx": nx,
+            "ny": ny,
+            "dx": dx,
+            "dy": dy,
+            "tstart_max": tstart_max,
+            "tend_max": tend_max,
+            "dt_check": dt_check,
+            "arrival_tol": arrival_tol,
+            "min_level_check": min_level_check,
+            "interp_method": interp_method,
+            "point_style": point_style
+        }
+
+        features.append({"geometry": polygon, "properties": props})
+
+    gdf = gpd.GeoDataFrame.from_features(features, crs=crs)
+    gdf.to_file(geojson_path, driver="GeoJSON")
+    print(f"Saved {len(gdf)} grids to {geojson_path}")
+
+#--------------------------------------------------------------------
+
+def generate_fgmax_gis(infile, outfilename, crs="EPSG:4326"):
+    with open(infile, "r") as f:
+        lines = [line.strip() for line in f if line.strip()]
+
+    # Skip header block
+    i = 0
+    while lines[i].startswith("#"):
+        i += 1
+
+    def extract_numeric_value(line):
+        return float(line.split()[0])  # takes first token
+
+    def parse_line_value(line):
+        """Return the first token before any comment."""
+        return line.split('#')[0].strip().split()[0]
+
+
+    num_fgmax_val = int(extract_numeric_value(lines[i])); i += 1
+    num_grids = int(extract_numeric_value(lines[i])); i += 1
+
+    records = []
+    geometries = []
+
+    for _ in range(num_grids):
+        fgno = int(parse_line_value(lines[i])); i += 1
+        tstart_max = float(parse_line_value(lines[i])); i += 1        
+        tend_max = float(parse_line_value(lines[i])); i += 1
+        dt_check = float(parse_line_value(lines[i])); i += 1
+        min_level_check = int(parse_line_value(lines[i])); i += 1
+        arrival_tol = float(parse_line_value(lines[i])); i += 1
+        interp_method = int(parse_line_value(lines[i])); i += 1
+        point_style = int(parse_line_value(lines[i])); i += 1
+
+        nx, ny = map(int, lines[i].split('#')[0].strip().split()); i += 1
+        x1, y1 = map(float, lines[i].split('#')[0].strip().split()); i += 1
+        x2, y2 = map(float, lines[i].split('#')[0].strip().split()); i += 1
+
+        dx = (x2 - x1) / nx
+        dy = (y2 - y1) / ny
+
+        geometry = Polygon([
+            [x1, y1], [x2, y1], [x2, y2], [x1, y2], [x1, y1]
+        ])
+        geometries.append(geometry)
+
+        record = {
+            "fgno": fgno,
+            "x1": x1,
+            "y1": y1,
+            "x2": x2,
+            "y2": y2,
+            "nx": nx,
+            "ny": ny,
+            "dx": dx,
+            "dy": dy,
+            "tstart_max": tstart_max,
+            "tend_max": tend_max,
+            "dt_check": dt_check,
+            "min_level_check": min_level_check,
+            "arrival_tol": arrival_tol,
+            "interp_method": interp_method,
+            "point_style": point_style
+        }   
+
+        records.append(record)
+
+    # Create GeoDataFrame
+    gdf = gpd.GeoDataFrame(records, geometry=geometries, crs=crs)
+
+    # Save to GeoJSON
+    gdf.to_file(f"{outfilename}.geojson", driver="GeoJSON")
+
+    # Save to GeoPackage
+    gdf.to_file(f"{outfilename}.gpkg", driver="GPKG", layer="grids")
+
+    # Save to CSV (attributes only)
+    gdf.drop(columns="geometry").to_csv(f"{outfilename}.csv", index=False)
+
+    # Save to flat JSON (no geometry)
+    with open(f"{outfilename}.json", "w") as jf:
+        json.dump(records, jf, indent=2)
+
+    print(f"Saved GeoJSON, GPKG, CSV, and JSON to prefix '{outfilename}'")
+
+#------------------------------------------------------------------------
+
+def generate_fgout_gis(infile, outfilename, crs="EPSG:4326"):
+    with open(infile, 'r') as f:
+        lines = [line.strip() for line in f if line.strip() and not line.startswith("#")]
+
+    i = 0
+    num_grids = int(lines[i].split('=')[0].strip()); i += 1
+    records = []
+    geometries = []
+
+    for _ in range(num_grids):
+        fgno = int(lines[i].split('#')[0].strip()); i += 1
+        output_style = int(lines[i].split('#')[0].strip()); i += 1
+        nout = int(lines[i].split('#')[0].strip()); i += 1
+        tstart = float(lines[i].split('#')[0].strip()); i += 1
+        tend = float(lines[i].split('#')[0].strip()); i += 1
+        point_style = int(lines[i].split('#')[0].strip()); i += 1
+        output_format = int(lines[i].split('#')[0].strip()); i += 1
+        nx, ny = map(int, lines[i].split('#')[0].strip().split()); i += 1
+        x1, y1 = map(float, lines[i].split('#')[0].strip().split()); i += 1
+        x2, y2 = map(float, lines[i].split('#')[0].strip().split()); i += 1
+        q_out_vars = list(map(int, lines[i].split('#')[0].strip().split())); i += 1
+
+        dx = (x2 - x1) / nx
+        dy = (y2 - y1) / ny
+
+        record = {
+            "fgno": fgno,
+            "x1": x1,
+            "y1": y1,
+            "x2": x2,
+            "y2": y2,
+            "nx": nx,
+            "ny": ny,
+            "dx": dx,
+            "dy": dy,
+            "output_style": output_style,
+            "nout": nout,
+            "tstart": tstart,
+            "tend": tend,
+            "point_style": point_style,
+            "output_format": output_format,
+            "q_out_vars": q_out_vars
+        }
+
+        records.append(record)
+        geometries.append(box(x1, y1, x2, y2))
+
+    gdf = gpd.GeoDataFrame(records, geometry=geometries, crs=crs)
+
+    # Write GeoJSON
+    gdf.to_file(f"{outfilename}.geojson", driver="GeoJSON")
+
+    # Write GPKG
+    gdf.to_file(f"{outfilename}.gpkg", layer="grids", driver="GPKG")
+
+    # Write CSV with preferred column order
+    preferred_order = [
+        "fgno", "x1", "y1", "x2", "y2", "nx", "ny", "dx", "dy",
+        "output_style", "nout", "tstart", "tend", "point_style", "output_format", "q_out_vars"
+    ]
+    gdf[preferred_order].to_csv(f"{outfilename}.csv", index=False)
+
+    # Write flat JSON
+    with open(f"{outfilename}.json", 'w') as f_json:
+        json.dump(records, f_json, indent=2)
+
+    print(f"Saved GeoJSON, GPKG, CSV, and JSON to prefix '{outfilename}'")
+
+#---------------------------------------------------------------------------
+
+def generate_gauge_gis(infile, outfilename, crs="EPSG:4326"):
+    input_path = Path(infile)
+    outfilename = Path(outfilename)
+
+    with open(input_path, "r") as f:
+        lines = f.readlines()
+
+    # Skip comment block and read the number of gauges
+    i = 0
+    while lines[i].strip().startswith("#") or not lines[i].strip():
+        i += 1
+
+    num_gauges = int(lines[i].split()[0])
+    i += 1
+
+    # Read gauge point data
+    points = []
+    for _ in range(num_gauges):
+        parts = lines[i].split()
+        gauge_id = int(parts[0])
+        x = float(parts[1])
+        y = float(parts[2])
+        tstart = float(parts[3])
+        tend = float(parts[4])
+        points.append({
+            "id": gauge_id,
+            "x": x,
+            "y": y,
+            "tstart": tstart,
+            "tend": tend,
+            "geometry": Point(x, y)
+        })
+        i += 1
+
+    gdf = gpd.GeoDataFrame(points, crs=crs)
+
+    # Write GeoJSON
+    gdf.to_file(outfilename.with_suffix(".geojson"), driver="GeoJSON")
+
+    # Write GPKG
+    gdf.to_file(outfilename.with_suffix(".gpkg"), layer="points", driver="GPKG")
+
+    # Write CSV
+    gdf.drop(columns="geometry").to_csv(outfilename.with_suffix(".csv"), index=False)
+
+    # Write flat JSON
+    flat_json = gdf.drop(columns="geometry").to_dict(orient="records")
+    with open(outfilename.with_suffix(".json"), "w") as f:
+        json.dump(flat_json, f, indent=2)
+
+    print(f"Saved GeoJSON, GPKG, CSV, and JSON to prefix '{outfilename}'")
+
+    return gdf
+
+#----------------------------------------------------------------------
+
+
+def generate_flagregions_gis(infile, outfilename, crs="EPSG:32610"):
+    with open(infile, 'r') as f:
+        lines = [line.strip() for line in f if line.strip()]
+
+    regions = []
+    i = 0
+    while i < len(lines):
+        if "=:" in lines[i] and "name" in lines[i]:
+            name = lines[i].split('=')[0].strip().strip("'"); i += 1
+            minlevel = int(lines[i].split('=')[0].strip()); i += 1
+            maxlevel = int(lines[i].split('=')[0].strip()); i += 1
+            t1 = float(lines[i].split('=')[0].strip()); i += 1
+            t2 = float(lines[i].split('=')[0].strip()); i += 1
+            spatial_region_type = int(lines[i].split('=')[0].strip()); i += 1
+            coords_line = lines[i].split('=')[0].strip(); i += 1
+            xmin, xmax, ymin, ymax = map(float, coords_line.split())
+
+            geometry = box(xmin, ymin, xmax, ymax)
+            regions.append({
+                "xmin": xmin,
+                "xmax": xmax,
+                "ymin": ymin,
+                "ymax": ymax,
+                "name": name,
+                "minlevel": minlevel,
+                "maxlevel": maxlevel,
+                "t1": t1,
+                "t2": t2,
+                "spatial_region_type": spatial_region_type,
+                "geometry": geometry
+            })
+        else:
+            i += 1
+
+    gdf = gpd.GeoDataFrame(regions, crs=crs)
+
+    base = Path(outfilename)
+    gdf.to_file(base.with_suffix(".geojson"), driver="GeoJSON")
+    gdf.to_file(base.with_suffix(".gpkg"), layer="regions", driver="GPKG")
+    gdf.drop(columns="geometry").to_csv(base.with_suffix(".csv"), index=False)
+    gdf.drop(columns="geometry").to_json(base.with_suffix(".json"), orient="records", indent=2)
+
+    print(f"Saved GeoJSON, GPKG, CSV, and JSON to prefix '{outfilename}'")
