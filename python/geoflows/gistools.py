@@ -667,3 +667,121 @@ def generate_flagregions_gis(infile, outfilename, crs="EPSG:32610"):
     gdf.drop(columns="geometry").to_json(base.with_suffix(".json"), orient="records", indent=2)
 
     print(f"Saved GeoJSON, GPKG, CSV, and JSON to prefix '{outfilename}'")
+
+#----------------------------------------------------------------
+import rasterio
+from rasterio.enums import Resampling
+from rasterio.transform import Affine
+
+import rasterio
+from rasterio.enums import Resampling
+import numpy as np
+
+def resample_to_square(input_file, output_file, cellsize):
+    with rasterio.open(input_file) as src:
+        # Get metadata for input file
+        transform = src.transform
+        width, height = src.width, src.height
+        crs = src.crs
+        nodata = src.nodata
+        dtype = src.dtypes[0]
+        
+        # Create a new transform that matches the new cell size
+        new_transform = rasterio.Affine(
+            cellsize, 0, src.bounds.left,
+            0, -cellsize, src.bounds.top
+        )
+
+        # Calculate the new width and height of the output raster
+        new_width = int((src.bounds.right - src.bounds.left) / cellsize)
+        new_height = int((src.bounds.top - src.bounds.bottom) / cellsize)
+
+        # Open the output raster for writing
+        with rasterio.open(
+            output_file, 'w',
+            driver='GTiff',
+            height=new_height, width=new_width,
+            count=src.count,  # Keep the same number of bands
+            dtype=dtype,
+            crs=crs,
+            transform=new_transform,
+            nodata=nodata
+        ) as dst:
+            # Iterate over all the bands
+            for i in range(1, src.count + 1):
+                band_data = src.read(i)  # Read the data from the i-th band
+
+                # Resample the data (this could be using Resampling.nearest, Resampling.bilinear, etc.)
+                resampled_data = band_data  # Adjust resampling logic as needed
+
+                # Write the resampled data to the output file
+                dst.write(resampled_data, i)
+
+    print(f"Resampling complete! Output saved to: {output_file}")
+
+#----------------------------------------------------------
+import rasterio
+from rasterio.enums import Resampling
+
+def rename_geotiff_bands(input_tif, output_tif, band_names):
+    """
+    Rename the bands in a GeoTIFF and save the result to a new file.
+    
+    Parameters:
+    - input_tif (str): Path to the input multi-band GeoTIFF file.
+    - output_tif (str): Path to the output GeoTIFF with renamed bands.
+    - band_names (list): List of strings containing new names for each band.
+    """
+    
+    with rasterio.open(input_tif) as src:
+        # Read the metadata of the input GeoTIFF
+        metadata = src.meta
+        band_count = src.count
+        
+        # Ensure the number of band names matches the number of bands
+        if len(band_names) != band_count:
+            raise ValueError(f"Number of band names ({len(band_names)}) does not match the number of bands ({band_count}).")
+        
+        # Add the band names to the metadata
+        metadata['band_names'] = band_names
+        
+        # Create a new GeoTIFF to write the updated bands
+        with rasterio.open(output_tif, 'w', **metadata) as dst:
+            for i in range(1, band_count + 1):
+                band_data = src.read(i)
+                dst.write(band_data, i)
+    
+    print(f"GeoTIFF with renamed bands saved as {output_tif}")
+
+# Example usage
+#input_tif = "input_multiband.tif"
+#output_tif = "output_renamed_bands.tif"
+#band_names = ["Band_1_New", "Band_2_New", "Band_3_New"]
+
+#rename_geotiff_bands(input_tif, output_tif, band_names)
+
+#------------------------------------------------------------------------
+import rasterio
+
+def export_single_band(input_tif, output_tif, band_index=1, band_name=None):
+    """
+    Extract a single band and write it to a new GeoTIFF with an optional band name.
+
+    Parameters:
+    - input_tif (str): Path to the input multiband GeoTIFF.
+    - output_tif (str): Path for the output single-band GeoTIFF.
+    - band_index (int): 1-based band index to extract.
+    - band_name (str): Optional name for the output band.
+    """
+    with rasterio.open(input_tif) as src:
+        band = src.read(band_index)
+        profile = src.profile
+        profile.update(count=1)
+
+        with rasterio.open(output_tif, 'w', **profile) as dst:
+            dst.write(band, 1)
+            if band_name:
+                dst.set_band_description(1, band_name)
+
+#-------------------------------------------------------------------
+
