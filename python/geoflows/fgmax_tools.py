@@ -8,6 +8,19 @@ from shapely.geometry import box
 from pathlib import Path
 
 
+import json
+
+def load_fgmax_metadata_json(json_path):
+    """
+    Load fgmax metadata from a JSON file.
+    Returns a dictionary keyed by fgno.
+    """
+    with open(json_path, "r") as f:
+        metadata_list = json.load(f)
+    return {entry["fgno"]: entry for entry in metadata_list}
+
+
+
 def parse_fgmax_grids_data(data_path):
     """
     Parse fgmax_grids.data and return list of grid metadata dictionaries and num_fgmax_val.
@@ -169,10 +182,16 @@ def make_all_fgmax_geotiffs(
     arrival_nodata=-1e99,
     output_crs="EPSG:4326",
     compress="deflate",
+    json_metadata_path=None,
     rundate=None):  # rundate can be inferred from file mtime if not provided
     import datetime
     data_dir = Path(data_dir)
     out_dir = Path(out_dir)
+
+    metadata_by_fgno = None
+    if json_metadata_path:
+        metadata_by_fgno = load_fgmax_metadata_json(json_metadata_path)
+
 
     if rundate is None:
         fgmax_file = data_dir / "fgmax_grids.data"
@@ -235,7 +254,11 @@ def make_all_fgmax_geotiffs(
             for i, arr in enumerate(vals):
                 dst.write(arr.astype("float32"), i + 1)
                 dst.set_band_description(i + 1, band_names[i])
-            tags = create_fgmax_tag_dict(grid)
+            if metadata_by_fgno and fgno in metadata_by_fgno:
+                tags = {k: str(v) for k, v in metadata_by_fgno[fgno].items()}
+            else:
+                tags = create_fgmax_tag_dict(grid)
+
             if rundate:
                 tags["rundate"] = rundate
             dst.update_tags(**tags)
