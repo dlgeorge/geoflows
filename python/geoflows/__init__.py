@@ -8,5 +8,6 @@ __all__ = [
     "fortconvert",
     "gaugedata",
     "findlogspiral",
-    "gistools"
+    "gistools",
+    "fgmax_tools"
 ]

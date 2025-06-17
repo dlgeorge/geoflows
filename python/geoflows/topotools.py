@@ -693,7 +693,7 @@ def griddata2topofile(
 
 
 def griddata2gtif(
-    X, Y, Q, outputfile, nodata_value_in=9999.0, nodata_value_out=9999.0, epsg=None
+    X, Y, Q, outputfile, nodata_value_in=9999.0, nodata_value_out=9999.0, epsg=None, compress=None
 ):
     """
     griddata2gtif takes gridded data and produces a geotif
@@ -743,7 +743,11 @@ def griddata2gtif(
     if epsg is not None:
         out_profile["crs"] = rasterio.crs.CRS.from_epsg(epsg)
 
-    if abs(cellsizeX - cellsizeY) < -1.0e-9:
+    if compress:
+        out_profile["compress"] = compress
+        print(f"compressing tif with {compress}")
+
+    if abs(cellsizeX - cellsizeY) < 1.0e-9:
         print("geotools.topotools.griddata2topofile:")
         print("WARNING: cellsize is not uniform in x and y")
         print(("cellsize in the x-direction %s" % cellsizeX))

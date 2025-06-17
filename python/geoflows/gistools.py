@@ -783,5 +783,110 @@ def export_single_band(input_tif, output_tif, band_index=1, band_name=None):
             if band_name:
                 dst.set_band_description(1, band_name)
 
-#-------------------------------------------------------------------
+def griddata2gtif(
+    X,
+    Y,
+    Q,
+    outputfile,
+    nodata_value_in=9999.0,
+    nodata_value_out=9999.0,
+    epsg=None,
+    compress=None,
+    band_names=None,
+    tag_dict=None,
+):
+    """
+    Convert gridded data to a GeoTIFF with optional band descriptions and global tags.
+
+    Parameters:
+        X, Y : 2D arrays of grid cell centers
+        Q : 3D array of shape (meqn, nrows, ncols)
+        outputfile : str, output .tif path
+        nodata_value_in : float, value in Q to treat as nodata
+        nodata_value_out : float, value to write as nodata in the GeoTIFF
+        epsg : int or None, CRS EPSG code
+        compress : str or None, compression type (e.g., 'deflate')
+        band_names : list of str, names for each band (optional)
+        tag_dict : dict, global metadata tags (optional)
+    """
+    try:
+        import rasterio
+        import rasterio.crs
+        import rasterio.transform
+    except ImportError:
+        raise ImportError("rasterio needed for griddata2gtif")
+
+    nrows = len(X[:, 0])
+    ncols = len(X[0, :])
+    meqn = Q.shape[0]
+    xllcc = X[0, 0]
+    yllcc = Y[-1, 0]
+    xuppercc = X[0, -1]
+    yuppercc = Y[0, 0]
+
+    if yuppercc < yllcc:
+        print("geotools.topotools.griddata2gtif:")
+        print("ERROR: griddata is not in the proper format: Y[0,0] < Y[-1,0]")
+        print("Matrix Y should advance from north to south rowwise.")
+
+    cellsizeX = (xuppercc - xllcc) / (ncols - 1)
+    cellsizeY = (yuppercc - yllcc) / (nrows - 1)
+
+    out_profile = {
+        "transform": rasterio.transform.from_bounds(
+            xllcc - cellsizeX / 2,
+            yllcc - cellsizeY / 2,
+            xuppercc + cellsizeX / 2,
+            yuppercc + cellsizeY / 2,
+            ncols,
+            nrows,
+        ),
+        "height": nrows,
+        "width": ncols,
+        "dtype": "float32",
+        "count": meqn,
+        "driver": "GTiff",
+        "nodata": nodata_value_out,
+    }
+
+    if epsg is not None:
+        out_profile["crs"] = rasterio.crs.CRS.from_epsg(epsg)
+
+    if compress:
+        out_profile["compress"] = compress
+        print(f"Compressing GeoTIFF with '{compress}'")
+
+    if abs(cellsizeX - cellsizeY) > 1.0e-9:
+        print("WARNING: cellsize is not uniform in x and y")
+        print(f"cellsize X: {cellsizeX}")
+        print(f"cellsize Y: {cellsizeY}")
+
+    with rasterio.open(outputfile, "w", **out_profile) as dst:
+        for i in range(meqn):
+            band = i + 1
+            vals = Q[i, :, :].reshape((nrows, ncols)).astype("float32")
+
+            if nodata_value_in != nodata_value_out:
+                vals[vals == nodata_value_in] = nodata_value_out
+
+            dst.write(vals, band)
+
+            if band_names and i < len(band_names):
+                dst.set_band_description(band, band_names[i])
+                # Optional: add band-level tags (extend as needed)
+                # dst.update_tags(band=band, quantity=band_names[i])
+
+        if tag_dict:
+            dst.update_tags(**tag_dict)
+
+    print(f"Saved GeoTIFF with {meqn} bands to '{outputfile}'")
+
+
+def create_fgmax_tag_dict(run_id, model="DClaw", clawhash=None, dclawhash=None, geoclawhash=None):
+    return {
+        "model": model,
+        "run_id": run_id,
+        "created_by": "make_fgmax_tif.py",
+        "grid_size": f"{grid[0]}x{grid[1]}" if grid else "",
+    }
 
