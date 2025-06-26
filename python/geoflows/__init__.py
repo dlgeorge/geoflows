@@ -9,5 +9,7 @@ __all__ = [
     "gaugedata",
     "findlogspiral",
     "gistools",
-    "fgmax_tools"
+    "fgmax_tools",
+    "transect_tools",
+    "osm_downloader"
 ]

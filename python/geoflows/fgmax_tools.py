@@ -100,7 +100,7 @@ def parse_fgmax_grids_data(data_path):
 
 
 
-def read_fgmax_txt(txt_path, num_points, num_columns):
+def read_fgmax_txt_legacy(txt_path, num_points, num_columns):
     """
     Read fgmax000x.txt and return data as NumPy array.
     """
@@ -179,7 +179,7 @@ def get_band_names(num_fgmax_val):
 def make_all_fgmax_geotiffs(
     data_dir,
     out_dir=".",
-    arrival_nodata=-1e99,
+    arrival_nodata=-9999,
     output_crs="EPSG:4326",
     compress="deflate",
     json_metadata_path=None,
@@ -234,6 +234,8 @@ def make_all_fgmax_geotiffs(
         arrival_masked = np.where(arrival < 0, arrival_nodata, arrival)
         vals[-2] = arrival_masked
 
+        vals = [np.flipud(arr) for arr in vals]
+
         transform = from_bounds(grid["x1"], grid["y1"], grid["x2"], grid["y2"], nx, ny)
 
         profile = {
@@ -252,6 +254,7 @@ def make_all_fgmax_geotiffs(
         tif_path = out_dir / tif_name
         with rasterio.open(tif_path, "w", **profile) as dst:
             for i, arr in enumerate(vals):
+                arr = sanitize_for_float32(arr, arrival_nodata)
                 dst.write(arr.astype("float32"), i + 1)
                 dst.set_band_description(i + 1, band_names[i])
             if metadata_by_fgno and fgno in metadata_by_fgno:
@@ -264,3 +267,302 @@ def make_all_fgmax_geotiffs(
             dst.update_tags(**tags)
 
         print(f"Saved {tif_path} with {len(vals)} bands.")
+
+
+import rasterio
+from pathlib import Path
+
+def extract_single_band(input_tif, output_tif, band_index):
+    """
+    Extract a single band (1-based index) from a multi-band GeoTIFF.
+    """
+    with rasterio.open(input_tif) as src:
+        band_data = src.read(band_index)
+        profile = src.profile.copy()
+        profile.update({
+            "count": 1,
+            "dtype": band_data.dtype,
+            "nodata": src.nodata
+        })
+
+        with rasterio.open(output_tif, "w", **profile) as dst:
+            dst.write(band_data, 1)
+            # Copy tags if you like
+            dst.update_tags(**src.tags())
+
+from pathlib import Path
+import rasterio
+from rasterio.warp import calculate_default_transform, reproject, Resampling
+from rasterio.merge import merge
+import numpy as np
+
+def get_bounds_and_res(src):
+    return src.bounds, src.res, src.crs
+
+def intersect_bounds(bounds_list):
+    lefts, bottoms, rights, tops = zip(*[(b.left, b.bottom, b.right, b.top) for b in bounds_list])
+    return (
+        max(lefts),     # left
+        max(bottoms),   # bottom
+        min(rights),    # right
+        min(tops)       # top
+    )
+
+def align_and_crop_rasters_legacy(input_tifs, output_tif, band=1, arrival_nodata=-9999, output_crs="EPSG:4326"):
+    from rasterio.merge import merge
+    from rasterio.warp import calculate_default_transform, reproject
+    from rasterio.io import MemoryFile
+
+    # Read metadata from first raster
+    with rasterio.open(input_tifs[0]) as src0:
+        meta = src0.meta.copy()
+        dst_crs = output_crs or src0.crs
+
+    meta.update({
+        "driver": "GTiff",
+        "count": 1,
+        "crs": dst_crs,
+        "dtype": "float32",
+        "nodata": arrival_nodata
+    })
+
+    # Create aligned array with nodata default
+    mosaic = None
+    for tif_path in input_tifs:
+        with rasterio.open(tif_path) as src:
+            data = src.read(band, resampling=Resampling.nearest)
+            dst_data = np.full(data.shape, arrival_nodata, dtype=np.float32)
+            reproject(
+                source=data,
+                destination=dst_data,
+                src_transform=src.transform,
+                src_crs=src.crs,
+                dst_transform=src.transform,
+                dst_crs=src.crs,
+                resampling=Resampling.nearest
+            )
+
+            if mosaic is None:
+                mosaic = dst_data.copy()
+            else:
+                overwrite_mask = (mosaic == arrival_nodata) & (dst_data != arrival_nodata)
+                mosaic[overwrite_mask] = dst_data[overwrite_mask]
+
+    meta.update({"height": mosaic.shape[0], "width": mosaic.shape[1]})
+
+    with rasterio.open(output_tif, "w", **meta) as dst:
+        dst.write(mosaic, 1)
+
+def align_and_crop_to_common_extent(tif_paths, out_path, resampling=Resampling.bilinear):
+    sources = [rasterio.open(p) for p in tif_paths]
+
+    # Ensure same CRS
+    crs = sources[0].crs
+    for src in sources:
+        if src.crs != crs:
+            raise ValueError("All input rasters must have the same CRS.")
+
+    # Compute intersection extent and common resolution
+    bounds_list = [src.bounds for src in sources]
+    intersect = intersect_bounds(bounds_list)
+
+    # Use the smallest resolution among inputs
+    res_x = min(src.res[0] for src in sources)
+    res_y = min(src.res[1] for src in sources)
+
+    # Define new transform
+    from rasterio.transform import from_origin
+    transform = from_origin(intersect[0], intersect[3], res_x, res_y)
+    width = int((intersect[2] - intersect[0]) / res_x)
+    height = int((intersect[3] - intersect[1]) / res_y)
+
+    # Reproject and crop each input to match
+    aligned = []
+    for src in sources:
+        data = np.empty((src.count, height, width), dtype=np.float32)
+        for i in range(1, src.count + 1):
+            reproject(
+                source=rasterio.band(src, i),
+                destination=data[i-1],
+                src_transform=src.transform,
+                src_crs=src.crs,
+                dst_transform=transform,
+                dst_crs=crs,
+                resampling=resampling
+            )
+        aligned.append((data, transform))
+
+    # Merge
+    merged_data, merged_transform = merge(
+        [d for d, _ in aligned],
+        res=(res_x, res_y),
+        bounds=union
+    )
+
+    # Write output
+    profile = sources[0].profile.copy()
+    profile.update({
+        "height": merged_data.shape[1],
+        "width": merged_data.shape[2],
+        "transform": merged_transform,
+        "count": merged_data.shape[0],
+        "compress": "deflate",
+        "dtype": "float32"
+    })
+
+    with rasterio.open(out_path, "w", **profile) as dst:
+        dst.write(merged_data)
+
+    for src in sources:
+        src.close()
+
+    print(f"Merged raster saved to {out_path}")
+
+def extract_band_all(fgmax_nos, date_str, band_index, output_dir=Path(".")):
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    for no in fgmax_nos:
+        stem = f"fgmax{no:04d}"
+        infile = Path(f"{stem}_{date_str}.tif")
+        outfile = output_dir / f"{stem}_{date_str}_band{band_index}.tif"
+        extract_single_band(infile, outfile, band_index=band_index)
+
+
+def merge_band_subset(fgmax_nos, date_str, band_index, output_path, input_dir=Path("."),nodata_value=-9999.0):
+    input_dir = Path(input_dir)
+    input_tifs = [
+        input_dir / f"fgmax{no:04d}_{date_str}_band{band_index}.tif" for no in fgmax_nos
+    ]
+    align_and_crop_single_band_rasters(input_tifs, Path(output_path))
+
+
+
+from rasterio.warp import reproject, Resampling
+from rasterio.transform import from_origin
+
+def align_and_crop_single_band_rasters(input_tifs, output_tif, nodata_value=-9999, resampling=Resampling.nearest):
+    """
+    Align and merge single-band rasters using first-raster priority.
+    Only fills nodata regions with valid data from lower-priority rasters.
+
+    Parameters:
+        input_tifs (list of Path): Ordered list of input single-band GeoTIFFs
+        output_tif (Path): Output file path
+        nodata_value (float): Value used to represent nodata in output
+        resampling (Resampling): Rasterio resampling strategy
+    """
+    # Open all sources
+    sources = [rasterio.open(p) for p in input_tifs]
+
+    # Validate consistent CRS or convert to first source's CRS
+    target_crs = sources[0].crs
+    for src in sources:
+        if src.crs != target_crs:
+            raise ValueError("All input rasters must have the same CRS.")
+
+    # Compute common resolution (finest)
+    res_x = min(src.res[0] for src in sources)
+    res_y = min(src.res[1] for src in sources)
+
+    # Compute intersection bounds
+    bounds_list = [src.bounds for src in sources]
+    lefts, bottoms, rights, tops = zip(*[(b.left, b.bottom, b.right, b.top) for b in bounds_list])
+    intersect = (max(lefts), max(bottoms), min(rights), min(tops))
+
+    # Compute union bounds
+    bounds_list = [src.bounds for src in sources]
+    lefts, bottoms, rights, tops = zip(*[(b.left, b.bottom, b.right, b.top) for b in bounds_list])
+    union = (min(lefts), min(bottoms), max(rights), max(tops))
+
+
+    # Define target grid
+    width = int((union[2] - union[0]) / res_x)
+    height = int((union[3] - union[1]) / res_y)
+    transform = from_origin(union[0], union[3], res_x, res_y)
+
+    # Initialize merged array with nodata
+    merged = np.full((height, width), nodata_value, dtype=np.float32)
+
+    # Raster priority: first has highest priority
+    for src in sources:
+        band = src.read(1)
+        reprojected = np.full((height, width), nodata_value, dtype=np.float32)
+
+        reproject(
+            source=band,
+            destination=reprojected,
+            src_transform=src.transform,
+            src_crs=src.crs,
+            dst_transform=transform,
+            dst_crs=target_crs,
+            dst_nodata=nodata_value,
+            resampling=resampling
+        )
+
+        # Update merged: only where current merged is nodata and new data is valid
+        mask = (merged == nodata_value) & (reprojected != nodata_value)
+        merged[mask] = reprojected[mask]
+
+    # Write output
+    profile = sources[0].profile.copy()
+    profile.update({
+        "height": height,
+        "width": width,
+        "transform": transform,
+        "count": 1,
+        "dtype": "float32",
+        "nodata": nodata_value,
+        "compress": "deflate"
+    })
+
+    with rasterio.open(output_tif, "w", **profile) as dst:
+        dst.write(merged, 1)
+
+    for src in sources:
+        src.close()
+
+    with rasterio.open(output_tif, "r+") as dst:
+        data = dst.read(1, masked=True)
+        dst.update_tags(1,
+            STATISTICS_MINIMUM=float(data.min()),
+            STATISTICS_MAXIMUM=float(data.max()),
+            STATISTICS_MEAN=float(data.mean()),
+            STATISTICS_STDDEV=float(data.std())
+    )
+
+
+    print(f"Merged single-band raster written to {output_tif}")
+
+
+def sanitize_for_float32(arr, fill_val):
+    arr = np.where(arr < -1e20, fill_val, arr)
+    return np.clip(arr, np.finfo(np.float32).min, np.finfo(np.float32).max)
+
+
+def read_fgmax_txt(txt_path, num_points, num_columns):
+    print(f"reading file: {txt_path}, columns: {num_columns}")
+
+    data = np.empty((num_points, num_columns), dtype=np.float32)
+    filled = 0
+
+    with open(txt_path, "r") as f:
+        for lineno, line in enumerate(f, 1):
+            tokens = line.strip().split()
+            if len(tokens) < num_columns:
+                continue
+            try:
+                floats = [float(token.replace(')', '').replace('(', '')) for token in tokens[:num_columns]]
+                data[filled, :] = floats
+                filled += 1
+                if filled >= num_points:
+                    break
+            except ValueError:
+                print(f"Warning: skipping malformed line {lineno} in {txt_path.name}")
+                continue
+
+    if filled < num_points:
+        print(f"Warning: only {filled} of {num_points} points read")
+        data = data[:filled]
+
+    return data
