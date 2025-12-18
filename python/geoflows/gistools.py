@@ -566,8 +566,78 @@ def generate_fgout_gis(infile, outfilename, crs="EPSG:4326"):
     print(f"Saved GeoJSON, GPKG, CSV, and JSON to prefix '{outfilename}'")
 
 #---------------------------------------------------------------------------
-
 def generate_gauge_gis(infile, outfilename, crs="EPSG:4326"):
+    input_path = Path(infile)
+    outfilename = Path(outfilename)
+
+    with open(input_path, "r") as f:
+        lines = f.readlines()
+
+    # Skip comment block and read the number of gauges
+    i = 0
+    while i < len(lines) and (lines[i].strip().startswith("#") or not lines[i].strip()):
+        i += 1
+
+    if i >= len(lines):
+        raise ValueError("gauges.data has no non-comment lines with number of gauges.")
+
+    num_gauges = int(lines[i].split()[0])
+    i += 1
+
+    # If there are no gauges, return an empty GeoDataFrame and skip file output
+    if num_gauges == 0:
+        print(f"No gauges found in '{infile}'. Skipping gauge GIS outputs.")
+        gdf_empty = gpd.GeoDataFrame(
+            {"id": [], "x": [], "y": [], "tstart": [], "tend": []},
+            geometry=gpd.GeoSeries([], crs=crs),
+            crs=crs,
+        )
+        return gdf_empty
+
+    # Read gauge point data
+    points = []
+    for _ in range(num_gauges):
+        parts = lines[i].split()
+        gauge_id = int(parts[0])
+        x = float(parts[1])
+        y = float(parts[2])
+        tstart = float(parts[3])
+        tend = float(parts[4])
+        points.append({
+            "id": gauge_id,
+            "x": x,
+            "y": y,
+            "tstart": tstart,
+            "tend": tend,
+            "geometry": Point(x, y)
+        })
+        i += 1
+
+    gdf = gpd.GeoDataFrame(points, geometry="geometry", crs=crs)
+
+    # Write GeoJSON
+    gdf.to_file(outfilename.with_suffix(".geojson"), driver="GeoJSON")
+
+    # Write GPKG
+    gdf.to_file(outfilename.with_suffix(".gpkg"), layer="points", driver="GPKG")
+
+    # Write CSV
+    gdf.drop(columns="geometry").to_csv(outfilename.with_suffix(".csv"), index=False)
+
+    # Write flat JSON
+    flat_json = gdf.drop(columns="geometry").to_dict(orient="records")
+    with open(outfilename.with_suffix(".json"), "w") as f:
+        json.dump(flat_json, f, indent=2)
+
+    print(f"Saved GeoJSON, GPKG, CSV, and JSON to prefix '{outfilename}'")
+
+    return gdf
+
+
+
+#-----------------------------------------------------------------------------
+
+def generate_gauge_gis_deprecate(infile, outfilename, crs="EPSG:4326"):
     input_path = Path(infile)
     outfilename = Path(outfilename)
 

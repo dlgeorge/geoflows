@@ -6,7 +6,7 @@ from rasterio.transform import from_bounds
 from rasterio.crs import CRS
 from shapely.geometry import box
 from pathlib import Path
-
+import re
 
 import json
 
@@ -249,6 +249,14 @@ def make_all_fgmax_geotiffs(
             "nodata": arrival_nodata,
             "compress": compress
         }
+
+        profile.update({
+
+            "compress": "zstd",
+            "zstd_level": 9
+        })
+
+
 
         tif_name = f"fgmax{fgno:04d}_{rundate}.tif" if rundate else f"fgmax{fgno:04d}.tif"
         tif_path = out_dir / tif_name
@@ -540,7 +548,7 @@ def sanitize_for_float32(arr, fill_val):
     return np.clip(arr, np.finfo(np.float32).min, np.finfo(np.float32).max)
 
 
-def read_fgmax_txt(txt_path, num_points, num_columns):
+def read_fgmax_txt_legacy(txt_path, num_points, num_columns):
     print(f"reading file: {txt_path}, columns: {num_columns}")
 
     data = np.empty((num_points, num_columns), dtype=np.float32)
@@ -566,3 +574,224 @@ def read_fgmax_txt(txt_path, num_points, num_columns):
         data = data[:filled]
 
     return data
+
+def read_fgmax_txt_legacy2(txt_path, num_points, num_columns, nodata_fill=-9999.0):
+    print(f"reading file: {txt_path}, columns: {num_columns}")
+
+    data = np.full((num_points, num_columns), nodata_fill, dtype=np.float32)
+    filled = 0
+
+    with open(txt_path, "r") as f:
+        for lineno, line in enumerate(f, 1):
+            tokens = line.strip().split()
+            if len(tokens) < num_columns:
+                print(f"Warning: line {lineno} too short in {txt_path.name}")
+                filled += 1
+                continue
+            try:
+                floats = [float(token.replace(')', '').replace('(', '')) for token in tokens[:num_columns]]
+                data[filled, :] = floats
+            except ValueError:
+                print(f"Warning: inserting nodata at malformed line {lineno} in {txt_path.name}")
+                # data[filled, :] already filled with nodata by default
+            filled += 1
+            if filled >= num_points:
+                break
+
+    if filled < num_points:
+        print(f"Warning: only {filled} of {num_points} points processed (with padding)")
+
+    return data
+
+def read_fgmax_txt_legacy3(txt_path, num_points, num_columns, nodata_fill=-9999.0):
+    print(f"reading file: {txt_path}, columns: {num_columns}")
+
+    data = np.full((num_points, num_columns), nodata_fill, dtype=np.float32)
+    filled = 0
+
+    with open(txt_path, "r") as f:
+        for lineno, line in enumerate(f, 1):
+            tokens = line.strip().split()
+            if len(tokens) < num_columns:
+                print(f"Warning: line {lineno} too short in {txt_path.name}")
+                filled += 1
+                continue
+
+            for col in range(num_columns):
+                token = tokens[col].replace(')', '').replace('(', '')
+                try:
+                    data[filled, col] = float(token)
+                except ValueError:
+                    print(f"Warning: inserting nodata at line {lineno}, column {col+1}")
+                    data[filled, col] = nodata_fill
+
+            filled += 1
+            if filled >= num_points:
+                break
+
+    if filled < num_points:
+        print(f"Warning: only {filled} of {num_points} points processed")
+
+    return data
+
+def read_fgmax_txt_legacy4(txt_path, num_points, num_columns, nodata_fill=-9999.0):
+    print(f"reading file: {txt_path}, columns: {num_columns}")
+
+    data = np.empty((num_points, num_columns), dtype=np.float32)
+    filled = 0
+
+    with open(txt_path, "r") as f:
+        for lineno, line in enumerate(f, 1):
+            tokens = line.strip().split()
+            if len(tokens) < num_columns:
+                continue
+
+            # Try fast parse first
+            try:
+                floats = [float(token.replace(')', '').replace('(', '')) for token in tokens[:num_columns]]
+                data[filled, :] = floats
+            except ValueError:
+                # Fallback to per-column parsing
+                for col in range(num_columns):
+                    token = tokens[col].replace(')', '').replace('(', '')
+                    try:
+                        data[filled, col] = float(token)
+                    except ValueError:
+                        print(f"Warning: inserting nodata at line {lineno}, column {col+1}")
+                        data[filled, col] = nodata_fill
+
+            filled += 1
+            if filled >= num_points:
+                break
+
+    if filled < num_points:
+        print(f"Warning: only {filled} of {num_points} points read")
+        data = data[:filled]
+
+    return data
+
+def read_fgmax_txt(txt_path, num_points, num_columns, nodata_fill=-9999.0):
+    print(f"reading file: {txt_path}, columns: {num_columns}")
+
+    data = np.empty((num_points, num_columns), dtype=np.float32)
+    filled = 0
+
+    with open(txt_path, "r") as f:
+        for lineno, line in enumerate(f, 1):
+            tokens = line.strip().split()
+            if len(tokens) < num_columns:
+                continue
+
+            # Try fast parse first
+            try:
+                floats = [float(token.replace(')', '').replace('(', '')) for token in tokens[:num_columns]]
+                data[filled, :] = floats
+            except ValueError:
+                # Fallback to per-column parsing
+                for col in range(num_columns):
+                    token = tokens[col].replace(')', '').replace('(', '')
+                    try:
+                        data[filled, col] = float(token)
+                    except ValueError:
+                        print(f"Warning: inserting nodata at line {lineno}, column {col+1}")
+                        data[filled, col] = nodata_fill
+
+            filled += 1
+            if filled >= num_points:
+                break
+
+    if filled < num_points:
+        print(f"Warning: only {filled} of {num_points} points read")
+        data = data[:filled]
+
+    return data
+
+
+def _sanitize_for_filename(name: str, default: str) -> str:
+    """
+    Turn an arbitrary band description into a filesystem-safe slug.
+    """
+    if not name:
+        return default
+    # lower, strip, replace spaces with underscores
+    name = name.strip().lower().replace(" ", "_")
+    # remove characters that are not alphanumeric, underscore, or dash
+    name = re.sub(r"[^a-z0-9_\-]+", "", name)
+    return name or default
+
+
+def export_all_bands_to_single_tifs(
+    input_tif,
+    out_dir=None,
+    prefix=None,
+    include_band_index=True,
+):
+    """
+    Export each band of a multiband GeoTIFF to its own single-band GeoTIFF.
+
+    Parameters
+    ----------
+    input_tif : str or Path
+        Path to the multiband GeoTIFF (e.g., an fgmax TIFF).
+    out_dir : str or Path or None
+        Directory to write outputs in. Defaults to a folder named
+        '<input_stem>_bands' next to input.
+    prefix : str or None
+        Prefix for output filenames. Defaults to input stem (e.g., 'fgmax0000_2025-09-12').
+    include_band_index : bool
+        If True, output names include band index (e.g. '..._b05_maxh.tif').
+    """
+    input_tif = Path(input_tif)
+
+    if out_dir is None:
+        out_dir = input_tif.parent / f"{input_tif.stem}_bands"
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    if prefix is None:
+        prefix = input_tif.stem
+
+    with rasterio.open(input_tif) as src:
+        descriptions = src.descriptions  # tuple of band descriptions
+        profile = src.profile.copy()
+
+        # We are writing single-band rasters
+        profile.update(count=1)
+
+        for band_index in range(1, src.count + 1):
+            desc = descriptions[band_index - 1] if descriptions else ""
+            default_name = f"band{band_index:02d}"
+            slug = _sanitize_for_filename(desc, default=default_name)
+
+            if include_band_index:
+                out_name = f"{prefix}_b{band_index:02d}_{slug}.tif"
+            else:
+                out_name = f"{prefix}_{slug}.tif"
+
+            out_path = out_dir / out_name
+
+            band_data = src.read(band_index)
+
+            # Update profile dtype and nodata conservatively
+            band_profile = profile.copy()
+            band_profile.update(
+                height=band_data.shape[0],
+                width=band_data.shape[1],
+                dtype=band_data.dtype,
+                nodata=src.nodata,
+            )
+
+            with rasterio.open(out_path, "w", **band_profile) as dst:
+                dst.write(band_data, 1)
+                # Carry over the band description, if any
+                if desc:
+                    dst.set_band_description(1, desc)
+                # Copy global tags (optional)
+                dst.update_tags(**src.tags())
+
+            print(f"Wrote band {band_index} ({desc!r}) to {out_path}")
+
+
+
+
+
