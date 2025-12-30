@@ -1,28 +1,52 @@
 release:
-  slug: my_data_release
+  slug: bakerwest_arrival_maxdepth_2025
   output_dir: metadata_out
 
   parent:
     pubdate: "20250101"
-    title: "TITLE GOES HERE"
+    title: "Simulated lahar arrival times and maximum depths in the Middle Fork Nooksack River drainage, resulting from hypothetical landslide sources on the western summit of Mount Baker, Washington"
     geoform: "raster digital data"
-    onlink: "https://doi.org/10.xxxx/xxxxx"
+    onlink: "https://doi.org/10.5066/"   # NOTE: truncated; replace with full DOI landing page
 
     authors:
       - "David L. George"
-      # add others here as needed:
-      # - "Coauthor A."
-      # - "Coauthor B."
+      - "Charles M. Cannon"
+      - "Mary C. Benage"
+      - "Cynthia A. Gardner"
 
-    larger_work_citation: null  # or fill like your previous example
+    larger_work_citation:
+      pubdate: "20250601"
+      title: "Using the D-Claw software package to model lahars in the Middle Fork Nooksack River drainage and beyond, Mount Baker, Washington, 2025, Gardner, C.A., Benage, M.C., Cannon, C.M. and George, D.L. U.S. Geological Survey Scientific Investigative Report."
+      edition: "U.S. Geological Survey Scientific Investigate Report 2024-5133"
+      geoform: "publication"
+      onlink: "https://doi.org/10.3133/sir20245133"
+      authors:
+        - "Cynthia A. Gardner"
+        - "Mary C. Benage"
+        - "Charlie M. Cannon"
+        - "David L. George"
 
     abstract: |-
-      ABSTRACT GOES HERE.
+      This data release contains postprocessed model output from a set of numerical simulations of hypothetical lahars initiated on Mount Baker, Washington. We constructed a set of landslide sources near the western summit of Mount Baker and simulated their initiation and downslope evolution into long-runout lahars in the Middle Fork of the Nooksack River. These simulations were conducted in order to evaluate the dependence of lahar dynamics and runout extent on the initial landslide source volume and material properties for hazard assessment. The simulations and encompassing study are described by Gardner and others (2025). This data release is the second data release related to that study, produced to augment the earlier datasets provided. See references below.
 
-    purpose: "PURPOSE GOES HERE."
+      Our simulations were performed with the D-Claw model (George and others, 2025), a depth-averaged, two-phase, model for conservation of mass and momentum of granular-fluid mixtures flowing over variable topography.
+
+      See the accompanying readme.md file for more information about the accompanying datasets.
+
+      References:
+
+      Gardner, C.A., Benage, M.C., Cannon, C., and George, D.L., 2025, Using the D-Claw software package to model lahars in the Middle Fork Nooksack River drainage and beyond, Mount Baker, Washington: U.S. Geological Survey Scientific Investigations Report 2024–5133, 47 p., https://doi.org/10.3133/sir20245133.
+
+      George, D.L., Cannon, C.M., Benage, M.C., and Gardner, C.A., 2025, Simulated lahar extents and dynamics in the Middle Fork Nooksack River drainage, resulting from hypothetical landslide sources on the western summit of Mount Baker, Washington, U.S. Geological Survey data release, https://doi.org/10.5066/P1PEX7FS.
+
+      George, D.L., Barnhart, K.R., and Iverson, R.M., 2025, D-Claw - A library for simulation of granular-fluid flows, version 1.0.0: U.S. Geological Survey software release, https://doi.org/10.5066/P13GUXUT.
+
+    purpose: "Data is post-processed model output for developing a lahar hazard assessment of Mount Baker, Washington."
+
     timeperd:
       caldate: "20250121"
       current: "ground condition"
+
     status:
       progress: "Complete"
       update: "None planned"
@@ -32,21 +56,79 @@ release:
         - themekt: "ISO 19115 Topic Category"
           themekey: ["geoscientificInformation"]
         - themekt: "None"
-          themekey: ["numerical modeling", "hazards"]
+          themekey: ["lahar hazards", "numerical modeling", "scientific computing"]
       place:
         placekt: "None"
-        placekey: ["Washington"]
+        placekey: ["Washington", "Pacific Northwest", "Mount Baker", "Nooksack River"]
 
     accconst: "None. Please see 'Distribution Info' for details."
     useconst: "None. Users are advised to read the dataset's metadata thoroughly to understand appropriate use and data limitations."
 
-    # Parent spatial info is pulled from this if it exists; otherwise from first product’s first file.
-    anchor_geotiff: "../BaseDEM/sometopofile.tif"
+    # Optional. If omitted or missing, script will auto-pick the first enabled product's first GeoTIFF.
+    anchor_geotiff: "../BaseDEM/MtBakerBaseDEM_5m.tif"
 
-    procdesc: |-
-      This data release includes model inputs (base DEM and source DEMs) and postprocessed model outputs
-      (arrival time, maximum depth, and FGMAX multiband rasters) from D-Claw numerical simulations.
-      See readme.md and associated publication(s) for methods and simulation descriptions.
+    procdesc: "Data were simulated using the D-Claw model and postprocessed into raster GeoTIFFs. See the accompanying README.md file and specific subfolder metadata files, and associated publications (Gardner and others (2025); George and others (2025)) for full details."
+
+    # Optional crossrefs: enable or disable depending on data present.
+    crossrefs:
+      - id: arrival_time_maps_meta
+        enabled: true
+        pubdate: "2025"
+        title: "Arrival time maps metadata"
+        geoform: "raster digital data"
+        othercit: "subset of this data release"
+        onlink: "./ArrivalTimeMaps/ArrivalTimeMaps_metadata.xml"
+        authors: ["George, D.L. and others"]
+
+      - id: max_depth_maps_meta
+        enabled: true
+        pubdate: "2025"
+        title: "Maximum depth maps metadata"
+        geoform: "raster digital data"
+        othercit: "subset of this data release"
+        onlink: "./MaxDepthMaps/MaxDepthMaps_metadata.xml"
+        authors: ["George, D.L. and others"]
+
+      - id: readme
+        enabled: true
+        pubdate: "2025"
+        title: "README.md file"
+        geoform: "text file"
+        othercit: "information about this data release"
+        onlink: "./README.md"
+        authors: ["George, D.L. and others"]
+
+      - id: base_dem_meta
+        enabled: false
+        pubdate: "2025"
+        title: "Base topography DEM metadata"
+        geoform: "raster digital data"
+        othercit: "subset of this data release"
+        onlink: "./BaseDEM/BaseDEM_metadata.xml"
+        authors: ["George, D.L. and others"]
+
+      - id: source_dems_meta
+        enabled: false
+        pubdate: "2025"
+        title: "Source-region DEMs metadata"
+        geoform: "raster digital data"
+        othercit: "subset of this data release"
+        onlink: "./SourceDEMs/SourceDEMs_metadata.xml"
+        authors: ["George, D.L. and others"]
+
+      - id: associated_data_release
+        enabled: true
+        pubdate: "20250424"
+        title: "Simulated lahar extents and dynamics in the Middle Fork Nooksack River drainage, resulting from hypothetical landslide sources on the western summit of Mount Baker, Washington"
+        geoform: "publication"
+        othercit: "associated data release containing model input and output data"
+        onlink: "https://doi.org/10.5066/P1PEX7FS"
+        authors:
+          - "David L George"
+          - "Charlie M Cannon"
+          - "Mary C Benage"
+          - "Cynthia A Gardner"
+
 
   contact:
     person: "David L George"
@@ -70,26 +152,25 @@ release:
     country: "United States"
     voice: "1-888-275-8747"
     email: "sciencebase@usgs.gov"
-    distliab: |-
-      Unless otherwise stated, all data, metadata and related materials are considered to satisfy the quality standards relative to the purpose for which the data were collected.
-      Although these data and associated metadata have been reviewed for accuracy and completeness and approved for release by the U.S. Geological Survey (USGS), no warranty
-      expressed or implied is made regarding the display or utility of the data for other purposes, nor on all computer systems, nor shall the act of distribution constitute any such warranty.
+    distliab: "All data, metadata and related materials are released without warranty. Users should confirm fitness for their application."
     fees: "None"
-    networkr: "https://doi.org/10.xxxx/xxxxx"
+    networkr: "https://doi.org/10.5066/P139AC3R"
 
   metainfo:
-    metd: "20250121"
+    metd: "2025"
     metstdn: "FGDC Content Standard for Digital Geospatial Metadata"
     metstdv: "FGDC-STD-001-1998"
 
 products:
+  # Toggle these on/off per release without deleting blocks:
   - id: base_dem
+    enabled: false
     title_suffix: "Base topography DEM"
     file_glob: "../BaseDEM/**/*.tif"
     union_bounds: false
     abstract: "Base topography DEM used as model topography for D-Claw simulations."
     purpose: "Provide topographic base surface for modeling."
-    procdesc: "Base DEM prepared for use in D-Claw simulations. See readme.md for sources and processing steps."
+    procdesc: "Base DEM used as model input surface. See README.md for sources and processing."
     eainfo:
       enttypl: "BaseDEM"
       enttypd: "Raster DEM of ground-surface elevation."
@@ -103,12 +184,13 @@ products:
           mres: 0.001
 
   - id: source_dems
+    enabled: false
     title_suffix: "Source-region DEMs"
     file_glob: "../SourceDEMs/**/*.tif"
     union_bounds: true
-    abstract: "Raster surfaces used to define model initial/source geometry for landslide source regions."
+    abstract: "Raster surfaces used to define model initial/source geometry for hypothetical landslide source regions."
     purpose: "Define source-region geometry / initialization surfaces for simulations."
-    procdesc: "Source-region rasters define hypothetical failure/slip surfaces or related initialization surfaces. See readme.md."
+    procdesc: "Source DEMs define hypothetical source-region surfaces used by D-Claw. See README.md."
     eainfo:
       enttypl: "SourceDEMs"
       enttypd: "Raster surfaces used to define model initial/source geometry."
@@ -122,12 +204,13 @@ products:
           mres: 0.001
 
   - id: arrival_time_maps
+    enabled: true
     title_suffix: "Arrival time maps (multiple simulations)"
-    file_glob: "../ModelOutput/ArrivalTimeMaps/*.tif"
+    file_glob: "../ModelOutput/2025/ArrivalTimeMaps/*.tif"
     union_bounds: true
     abstract: "Postprocessed model output arrival time rasters for multiple simulations."
-    purpose: "Support hazard assessment by providing travel-time/extent estimates."
-    procdesc: "Arrival time rasters derived from D-Claw simulation outputs. See parent item and readme.md."
+    purpose: "Provide travel-time and extent information from modeled lahars."
+    procdesc: "Arrival time rasters were postprocessed from D-Claw simulations. See README.md and associated publications."
     eainfo:
       enttypl: "ArrivalTimeMaps"
       enttypd: "Raster arrival times for a given simulation."
@@ -144,12 +227,13 @@ products:
             meaning: "Negative NoData indicates no arrival within the simulated time window."
 
   - id: max_depth_maps
+    enabled: true
     title_suffix: "Maximum depth maps (multiple simulations)"
-    file_glob: "../ModelOutput/MaxDepthMaps/*.tif"
+    file_glob: "../ModelOutput/2025/MaxDepthMaps/*.tif"
     union_bounds: true
     abstract: "Postprocessed model output maximum depth rasters for multiple simulations."
-    purpose: "Support hazard assessment by providing maximum inundation depth estimates."
-    procdesc: "Maximum depth rasters derived from D-Claw simulation outputs. See parent item and readme.md."
+    purpose: "Provide maximum inundation depth estimates from modeled lahars."
+    procdesc: "Maximum depth rasters were postprocessed from D-Claw simulations. See README.md and associated publications."
     eainfo:
       enttypl: "MaxDepthMaps"
       enttypd: "Raster maximum flow depth for a given simulation."
@@ -166,12 +250,13 @@ products:
             meaning: "NoData indicates cell outside modeled inundation/extent or not evaluated."
 
   - id: fgmax_multiband
+    enabled: true
     title_suffix: "FGMAX multiband GeoTIFFs (multiple simulations)"
-    file_glob: "../ModelOutput/DClawData/fgmax/*.tif"
+    file_glob: "../ModelOutput/2025/DClawData/fgmax/*.tif"
     union_bounds: true
     abstract: "D-Claw FGMAX multiband GeoTIFFs for multiple simulations."
     purpose: "Provide maxima, times-of-max, arrival time, and supporting layers (x, y, AMR level, topography)."
-    procdesc: "FGMAX multiband rasters created from FGMAX outputs of D-Claw simulations. See parent item and readme.md."
+    procdesc: "FGMAX multiband rasters were created from FGMAX outputs of D-Claw simulations. See README.md."
     fgmax:
       num_fgmax_val: 5
       arrival_nodata: -9999

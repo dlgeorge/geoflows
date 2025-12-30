@@ -243,7 +243,12 @@ def _spdoinfo_xml(parent: Element, height: int, width: int, bands: int):
 
 
 def _spref_xml(parent: Element, crs_text: str, xres: float, yres: float):
-    # Pragmatic CRS encoding; easy to keep consistent across products.
+    """
+    Pragmatic CRS encoding:
+      - stores CRS as text under map projection name
+      - stores resolution under planci/coordrep
+    If you want the exact UTM block like your legacy XML, we can extend this to emit it from YAML.
+    """
     spref = SubElement(parent, "spref")
     horizsys = SubElement(spref, "horizsys")
     planar = SubElement(horizsys, "planar")
@@ -262,14 +267,9 @@ def _spref_xml(parent: Element, crs_text: str, xres: float, yres: float):
 def _dataqual_xml(parent: Element, procdesc: str, procdate: str):
     dq = SubElement(parent, "dataqual")
     attracc = SubElement(dq, "attracc")
-    _add_text(attracc, "attraccr", "N/A. the data set is output from computational modeling for hypothetical events")
-    _add_text(dq, "logic", "N/A")
-    _add_text(dq, "complete", "N/A")
-    posacc = SubElement(dq, "posacc")
-    horizpa = SubElement(posacc, "horizpa")
-    _add_text(horizpa, "horizpar", "N/A")
-    vertacc = SubElement(posacc, "vertacc")
-    _add_text(vertacc, "vertaccr", "N/A")
+    _add_text(attracc, "attraccr", "n/a - model data")
+    _add_text(dq, "logic", "n/a - model data")
+    _add_text(dq, "complete", "n/a - model data")
     lineage = SubElement(dq, "lineage")
     procstep = SubElement(lineage, "procstep")
     _add_text(procstep, "procdesc", procdesc)
@@ -377,7 +377,29 @@ def _eainfo_fgmax(parent: Element, eainfo: dict, num_fgmax_val: int):
             rdom = SubElement(ad, "rdom")
             _add_text(rdom, "attrunit", units)
 
+def _crossrefs_xml(idinfo: Element, crossrefs: list[dict]):
+    if not crossrefs:
+        return
 
+    for cr in crossrefs:
+        if not cr.get("enabled", True):
+            continue
+
+        crossref = SubElement(idinfo, "crossref")
+        citeinfo = SubElement(crossref, "citeinfo")
+
+        for a in cr.get("authors", []):
+            _add_text(citeinfo, "origin", a)
+
+        _add_text(citeinfo, "pubdate", cr.get("pubdate", ""))
+        _add_text(citeinfo, "title", cr.get("title", ""))
+        _add_text(citeinfo, "geoform", cr.get("geoform", ""))
+
+        if cr.get("othercit"):
+            _add_text(citeinfo, "othercit", cr.get("othercit"))
+
+        if cr.get("onlink"):
+            _add_text(citeinfo, "onlink", cr.get("onlink"))
 # ---------------- Build FGDC XML docs ---------------- #
 
 def _build_common(root: Element, rel: dict, cite: dict, summary: RasterSummary,
@@ -396,6 +418,8 @@ def _build_common(root: Element, rel: dict, cite: dict, summary: RasterSummary,
     _add_text(idinfo, "accconst", rel["parent"]["accconst"])
     _add_text(idinfo, "useconst", rel["parent"]["useconst"])
     _contact_xml(idinfo, rel["contact"], "ptcontac")
+    _crossrefs_xml(idinfo, rel["parent"].get("crossrefs", []))
+
 
     _dataqual_xml(root, procdesc=procdesc, procdate=rel["metainfo"]["metd"])
     _spdoinfo_xml(root, summary.height, summary.width, summary.count)
@@ -404,25 +428,78 @@ def _build_common(root: Element, rel: dict, cite: dict, summary: RasterSummary,
     _distinfo_xml(root, rel["distribution"])
     _metainfo_xml(root, rel["metainfo"], rel["contact"])
 
+    def _crossrefs_xml_old(idinfo: Element, crossrefs: list[dict]):
+        """
+        Write FGDC <crossref> blocks under <idinfo>.
+        Expected YAML shape:
+        crossrefs:
+            - pubdate: "2025"
+            title: "..."
+            geoform: "..."
+            othercit: "..."
+            onlink: "./path/or/url"
+            authors: ["A", "B"]
+        """
+        if not crossrefs:
+            return
+
+        for cr in crossrefs:
+            crossref = SubElement(idinfo, "crossref")
+            citeinfo = SubElement(crossref, "citeinfo")
+
+            for a in cr.get("authors", []):
+                _add_text(citeinfo, "origin", a)
+
+            _add_text(citeinfo, "pubdate", cr.get("pubdate", ""))
+            _add_text(citeinfo, "title", cr.get("title", ""))
+            _add_text(citeinfo, "geoform", cr.get("geoform", ""))
+
+            if cr.get("othercit"):
+                _add_text(citeinfo, "othercit", cr.get("othercit"))
+
+            if cr.get("onlink"):
+                _add_text(citeinfo, "onlink", cr.get("onlink"))
+
+
+
+
+def _iter_enabled_products(cfg: dict) -> list[dict]:
+    return [p for p in cfg.get("products", []) if p.get("enabled", True)]
+
+
+def _resolve_pattern(base_dir: Path, pattern: str) -> str:
+    return str((base_dir / pattern).resolve())
+
+
+def _choose_parent_anchor_summary(cfg: dict, base_dir: Path) -> RasterSummary:
+    parent = cfg["release"]["parent"]
+    anchor = (parent.get("anchor_geotiff") or "").strip()
+
+    # 1) Explicit parent anchor (if provided and exists)
+    if anchor:
+        anchor_path = (base_dir / anchor).resolve()
+        if anchor_path.exists():
+            return _read_raster_summary(anchor_path)
+
+    # 2) Auto-pick: first enabled product's first matching raster
+    enabled = _iter_enabled_products(cfg)
+    if not enabled:
+        raise RuntimeError("No enabled products. Enable at least one product or provide a valid parent.anchor_geotiff.")
+
+    for prod in enabled:
+        pat = _resolve_pattern(base_dir, prod["file_glob"])
+        files = _find_files(pat)
+        if files:
+            return _read_raster_summary(files[0])
+
+    raise FileNotFoundError("Could not find any GeoTIFFs among enabled products to use as parent anchor.")
+
 
 def build_parent(cfg: dict, base_dir: Path) -> str:
     rel = cfg["release"]
     parent = rel["parent"]
 
-    anchor = parent.get("anchor_geotiff")
-    if anchor:
-        anchor_path = (base_dir / anchor).resolve()
-        if anchor_path.exists():
-            summary = _read_raster_summary(anchor_path)
-        else:
-            raise FileNotFoundError(f"Parent anchor_geotiff not found: {anchor_path}")
-    else:
-        # fallback: first product first match
-        prods = cfg.get("products", [])
-        if not prods:
-            raise RuntimeError("No products and no parent anchor_geotiff.")
-        files = _find_files(str((base_dir / prods[0]["file_glob"]).resolve()))
-        summary = _read_raster_summary(_pick_anchor(files, None))
+    summary = _choose_parent_anchor_summary(cfg, base_dir)
 
     cite = {
         "authors": parent.get("authors", []),
@@ -450,12 +527,12 @@ def build_product(cfg: dict, product: dict, base_dir: Path) -> str:
     rel = cfg["release"]
     parent = rel["parent"]
 
-    pattern = str((base_dir / product["file_glob"]).resolve())
+    pattern = _resolve_pattern(base_dir, product["file_glob"])
     files = _find_files(pattern)
     if not files:
         raise FileNotFoundError(f"[{product['id']}] No files matched: {pattern}")
 
-    anchor_override = product.get("anchor_geotiff")
+    anchor_override = (product.get("anchor_geotiff") or "").strip()
     anchor_path = None
     if anchor_override:
         anchor_path = (base_dir / anchor_override).resolve()
@@ -511,22 +588,25 @@ def build_product(cfg: dict, product: dict, base_dir: Path) -> str:
 
 def main(yaml_path: str):
     yaml_file = Path(yaml_path).resolve()
-    base_dir = yaml_file.parent  # scripts directory: data/metadata_scripts/
+    base_dir = yaml_file.parent  # e.g., data/metadata_scripts/
     cfg = yaml.safe_load(yaml_file.read_text())
 
     outdir = (base_dir / cfg["release"]["output_dir"]).resolve()
     outdir.mkdir(parents=True, exist_ok=True)
 
+    # Parent always written
     (outdir / "parent.xml").write_text(build_parent(cfg, base_dir), encoding="utf-8")
 
-    for prod in cfg.get("products", []):
+    # Only enabled products written
+    enabled_products = _iter_enabled_products(cfg)
+    for prod in enabled_products:
         xmltxt = build_product(cfg, prod, base_dir)
         (outdir / f"{prod['id']}.xml").write_text(xmltxt, encoding="utf-8")
 
     print(f"Wrote metadata to: {outdir}")
     print("Files:")
     print("  parent.xml")
-    for prod in cfg.get("products", []):
+    for prod in enabled_products:
         print(f"  {prod['id']}.xml")
 
 
