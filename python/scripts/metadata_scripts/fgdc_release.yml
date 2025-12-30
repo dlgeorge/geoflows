@@ -1,0 +1,181 @@
+release:
+  slug: my_data_release
+  output_dir: metadata_out
+
+  parent:
+    pubdate: "20250101"
+    title: "TITLE GOES HERE"
+    geoform: "raster digital data"
+    onlink: "https://doi.org/10.xxxx/xxxxx"
+
+    authors:
+      - "David L. George"
+      # add others here as needed:
+      # - "Coauthor A."
+      # - "Coauthor B."
+
+    larger_work_citation: null  # or fill like your previous example
+
+    abstract: |-
+      ABSTRACT GOES HERE.
+
+    purpose: "PURPOSE GOES HERE."
+    timeperd:
+      caldate: "20250121"
+      current: "ground condition"
+    status:
+      progress: "Complete"
+      update: "None planned"
+
+    keywords:
+      theme:
+        - themekt: "ISO 19115 Topic Category"
+          themekey: ["geoscientificInformation"]
+        - themekt: "None"
+          themekey: ["numerical modeling", "hazards"]
+      place:
+        placekt: "None"
+        placekey: ["Washington"]
+
+    accconst: "None. Please see 'Distribution Info' for details."
+    useconst: "None. Users are advised to read the dataset's metadata thoroughly to understand appropriate use and data limitations."
+
+    # Parent spatial info is pulled from this if it exists; otherwise from first product’s first file.
+    anchor_geotiff: "../BaseDEM/sometopofile.tif"
+
+    procdesc: |-
+      This data release includes model inputs (base DEM and source DEMs) and postprocessed model outputs
+      (arrival time, maximum depth, and FGMAX multiband rasters) from D-Claw numerical simulations.
+      See readme.md and associated publication(s) for methods and simulation descriptions.
+
+  contact:
+    person: "David L George"
+    org: "USGS - ALASKA REGION"
+    position: "Research Mathematician"
+    addrtype: "mailing and physical"
+    address: "Cascades Volcano Observatory, 1300 SE Cardinal Ct. Ste. 100"
+    city: "Vancouver"
+    state: "WA"
+    postal: "98683"
+    voice: "360-993-8932"
+    email: "dgeorge@usgs.gov"
+
+  distribution:
+    org: "U.S. Geological Survey - ScienceBase"
+    addrtype: "mailing address"
+    address_lines: ["Denver Federal Center", "Building 810", "Mail Stop 302"]
+    city: "Denver"
+    state: "CO"
+    postal: "80225"
+    country: "United States"
+    voice: "1-888-275-8747"
+    email: "sciencebase@usgs.gov"
+    distliab: |-
+      Unless otherwise stated, all data, metadata and related materials are considered to satisfy the quality standards relative to the purpose for which the data were collected.
+      Although these data and associated metadata have been reviewed for accuracy and completeness and approved for release by the U.S. Geological Survey (USGS), no warranty
+      expressed or implied is made regarding the display or utility of the data for other purposes, nor on all computer systems, nor shall the act of distribution constitute any such warranty.
+    fees: "None"
+    networkr: "https://doi.org/10.xxxx/xxxxx"
+
+  metainfo:
+    metd: "20250121"
+    metstdn: "FGDC Content Standard for Digital Geospatial Metadata"
+    metstdv: "FGDC-STD-001-1998"
+
+products:
+  - id: base_dem
+    title_suffix: "Base topography DEM"
+    file_glob: "../BaseDEM/**/*.tif"
+    union_bounds: false
+    abstract: "Base topography DEM used as model topography for D-Claw simulations."
+    purpose: "Provide topographic base surface for modeling."
+    procdesc: "Base DEM prepared for use in D-Claw simulations. See readme.md for sources and processing steps."
+    eainfo:
+      enttypl: "BaseDEM"
+      enttypd: "Raster DEM of ground-surface elevation."
+      mode: singleband
+      attrs:
+        - label: "Elevation"
+          definition: "Elevation value per grid cell."
+          units: "meters"
+          rdommin: -500.0
+          rdommax: 5000.0
+          mres: 0.001
+
+  - id: source_dems
+    title_suffix: "Source-region DEMs"
+    file_glob: "../SourceDEMs/**/*.tif"
+    union_bounds: true
+    abstract: "Raster surfaces used to define model initial/source geometry for landslide source regions."
+    purpose: "Define source-region geometry / initialization surfaces for simulations."
+    procdesc: "Source-region rasters define hypothetical failure/slip surfaces or related initialization surfaces. See readme.md."
+    eainfo:
+      enttypl: "SourceDEMs"
+      enttypd: "Raster surfaces used to define model initial/source geometry."
+      mode: singleband
+      attrs:
+        - label: "Elevation"
+          definition: "Surface elevation used in source definition."
+          units: "meters"
+          rdommin: 0.0
+          rdommax: 5000.0
+          mres: 0.001
+
+  - id: arrival_time_maps
+    title_suffix: "Arrival time maps (multiple simulations)"
+    file_glob: "../ModelOutput/ArrivalTimeMaps/*.tif"
+    union_bounds: true
+    abstract: "Postprocessed model output arrival time rasters for multiple simulations."
+    purpose: "Support hazard assessment by providing travel-time/extent estimates."
+    procdesc: "Arrival time rasters derived from D-Claw simulation outputs. See parent item and readme.md."
+    eainfo:
+      enttypl: "ArrivalTimeMaps"
+      enttypd: "Raster arrival times for a given simulation."
+      mode: singleband
+      attrs:
+        - label: "arrival_time"
+          definition: "Elapsed time since initiation when flow first arrives at each cell."
+          units: "seconds"
+          rdommin: 0.0
+          rdommax: 999999.0
+          mres: "see individual files"
+          nodata:
+            value: -10
+            meaning: "Negative NoData indicates no arrival within the simulated time window."
+
+  - id: max_depth_maps
+    title_suffix: "Maximum depth maps (multiple simulations)"
+    file_glob: "../ModelOutput/MaxDepthMaps/*.tif"
+    union_bounds: true
+    abstract: "Postprocessed model output maximum depth rasters for multiple simulations."
+    purpose: "Support hazard assessment by providing maximum inundation depth estimates."
+    procdesc: "Maximum depth rasters derived from D-Claw simulation outputs. See parent item and readme.md."
+    eainfo:
+      enttypl: "MaxDepthMaps"
+      enttypd: "Raster maximum flow depth for a given simulation."
+      mode: singleband
+      attrs:
+        - label: "max_depth"
+          definition: "Maximum modeled flow depth at each cell over the simulation."
+          units: "meters"
+          rdommin: 0.0
+          rdommax: 999999.0
+          mres: "see individual files"
+          nodata:
+            value: -9999
+            meaning: "NoData indicates cell outside modeled inundation/extent or not evaluated."
+
+  - id: fgmax_multiband
+    title_suffix: "FGMAX multiband GeoTIFFs (multiple simulations)"
+    file_glob: "../ModelOutput/DClawData/fgmax/*.tif"
+    union_bounds: true
+    abstract: "D-Claw FGMAX multiband GeoTIFFs for multiple simulations."
+    purpose: "Provide maxima, times-of-max, arrival time, and supporting layers (x, y, AMR level, topography)."
+    procdesc: "FGMAX multiband rasters created from FGMAX outputs of D-Claw simulations. See parent item and readme.md."
+    fgmax:
+      num_fgmax_val: 5
+      arrival_nodata: -9999
+    eainfo:
+      enttypl: "FGMAX"
+      enttypd: "Multiband raster derived from FGMAX output; includes x/y coordinate bands and AMR level."
+      mode: fgmax_autobands
