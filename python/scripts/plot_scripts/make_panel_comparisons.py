@@ -1,0 +1,325 @@
+#!/usr/bin/env python3
+"""
+make_panel_comparisons.py
+
+Create panel-comparison PNGs from two folders of PNG images, AND generate a
+LaTeX build folder that will compile them into a PDF.
+
+Outputs
+-------
+1) Merged PNGs:
+   --out <merged_dir>/
+     cmp_001_<stem>.png
+     cmp_002_<stem>.png
+     ...
+
+2) LaTeX folder:
+   --texdir <tex_dir>/
+     compare.tex     (main LaTeX doc; auto-configured to find merged images)
+     figlist.tex     (auto-generated figures list)
+
+After running the script:
+  cd <tex_dir>
+  pdflatex compare.tex
+  pdflatex compare.tex   # optional second run
+
+Pairing (--match)
+-----------------
+- name  : pair by identical filenames across --left and --right (recommended)
+- order : pair by sorted order (natural-ish filename sort), uses min(n_left, n_right)
+
+Layout (--layout)
+-----------------
+- horizontal: side-by-side [A | B] (matches heights)
+- vertical  : top/bottom   [A]     (matches widths)
+                         [B]
+
+Captions (--caption)
+--------------------
+- index    : "Comparison 001", ...
+- filename : uses merged image stem
+
+Examples
+--------
+Install:
+  python -m pip install pillow
+
+Run:
+  python make_panel_comparisons.py \
+    --left setA_pngs \
+    --right setB_pngs \
+    --out merged_pngs \
+    --texdir tex_compare \
+    --match name \
+    --layout horizontal \
+    --label-left "A" \
+    --label-right "B" \
+    --title "My comparisons"
+
+Compile:
+  cd tex_compare
+  pdflatex compare.tex
+"""
+
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+from typing import Optional, Tuple
+
+from PIL import Image, ImageDraw, ImageFont
+
+
+def natural_key(p: Path):
+    """Sort key that treats digit runs as integers (so 2 < 10)."""
+    import re
+    s = p.name
+    return [int(t) if t.isdigit() else t.lower() for t in re.split(r"(\d+)", s)]
+
+
+def load_font(size: int) -> ImageFont.ImageFont:
+    for font_name in ["DejaVuSans.ttf", "Arial.ttf", "Helvetica.ttf"]:
+        try:
+            return ImageFont.truetype(font_name, size=size)
+        except Exception:
+            pass
+    return ImageFont.load_default()
+
+
+def add_label(img: Image.Image, text: str, pad: int = 10) -> Image.Image:
+    """Add a semi-transparent label box in upper-left corner."""
+    draw = ImageDraw.Draw(img)
+    font = load_font(size=max(14, img.height // 30))
+
+    bbox = draw.textbbox((0, 0), text, font=font)
+    tw, th = bbox[2] - bbox[0], bbox[3] - bbox[1]
+
+    x0, y0 = pad, pad
+    x1, y1 = x0 + tw + 2 * pad, y0 + th + 2 * pad
+
+    overlay = Image.new("RGBA", img.size, (0, 0, 0, 0))
+    o = ImageDraw.Draw(overlay)
+    o.rectangle([x0, y0, x1, y1], fill=(0, 0, 0, 140))
+    o.text((x0 + pad, y0 + pad), text, font=font, fill=(255, 255, 255, 255))
+
+    return Image.alpha_composite(img.convert("RGBA"), overlay).convert("RGB")
+
+
+def resize_to_height(img: Image.Image, h: int) -> Image.Image:
+    if img.height == h:
+        return img
+    w = int(round(img.width * (h / img.height)))
+    return img.resize((w, h), Image.LANCZOS)
+
+
+def resize_to_width(img: Image.Image, w: int) -> Image.Image:
+    if img.width == w:
+        return img
+    h = int(round(img.height * (w / img.width)))
+    return img.resize((w, h), Image.LANCZOS)
+
+
+def merge_pair(
+    a_path: Path,
+    b_path: Path,
+    out_path: Path,
+    gap: int,
+    bg: Tuple[int, int, int],
+    labels: Tuple[Optional[str], Optional[str]],
+    layout: str,
+) -> None:
+    a = Image.open(a_path).convert("RGB")
+    b = Image.open(b_path).convert("RGB")
+
+    if layout == "horizontal":
+        target_h = min(a.height, b.height)
+        a = resize_to_height(a, target_h)
+        b = resize_to_height(b, target_h)
+
+        if labels[0]:
+            a = add_label(a, labels[0])
+        if labels[1]:
+            b = add_label(b, labels[1])
+
+        canvas = Image.new("RGB", (a.width + gap + b.width, target_h), bg)
+        canvas.paste(a, (0, 0))
+        canvas.paste(b, (a.width + gap, 0))
+
+    elif layout == "vertical":
+        target_w = min(a.width, b.width)
+        a = resize_to_width(a, target_w)
+        b = resize_to_width(b, target_w)
+
+        if labels[0]:
+            a = add_label(a, labels[0])
+        if labels[1]:
+            b = add_label(b, labels[1])
+
+        canvas = Image.new("RGB", (target_w, a.height + gap + b.height), bg)
+        canvas.paste(a, (0, 0))
+        canvas.paste(b, (0, a.height + gap))
+
+    else:
+        raise ValueError(f"Unknown layout: {layout}")
+
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    canvas.save(out_path, optimize=True)
+
+
+def relpath_posix(from_dir: Path, to_dir: Path) -> str:
+    """
+    Relative path from from_dir to to_dir, with forward slashes for LaTeX.
+    """
+    rel = os.path.relpath(to_dir.resolve(), start=from_dir.resolve())
+    return Path(rel).as_posix()
+
+
+def write_figlist_tex(figlist_path: Path, merged_rel_from_texdir: str, merged_files: list[Path], caption_mode: str):
+    lines = []
+    lines.append("% Auto-generated by make_panel_comparisons.py\n")
+    lines.append("% One figure per page.\n\n")
+
+    for i, img in enumerate(merged_files, start=1):
+        img_ref = f"{merged_rel_from_texdir}/{img.name}"
+
+        if caption_mode == "filename":
+            cap = img.stem.replace("_", r"\_")
+        else:
+            cap = f"Comparison {i:03d}"
+
+        lines.append(r"\begin{figure}[p]" + "\n")
+        lines.append(r"  \centering" + "\n")
+        lines.append(
+            r"  \includegraphics[width=\textwidth,height=0.9\textheight,keepaspectratio]{"
+            + img_ref
+            + "}\n"
+        )
+        lines.append(r"  \caption{" + cap + "}\n")
+        lines.append(r"\end{figure}" + "\n")
+        lines.append(r"\clearpage" + "\n\n")
+
+    figlist_path.parent.mkdir(parents=True, exist_ok=True)
+    figlist_path.write_text("".join(lines), encoding="utf-8")
+
+
+def write_compare_tex(compare_path: Path, title: str):
+    tex = rf"""\documentclass[11pt]{{article}}
+\usepackage[margin=0.5in]{{geometry}}
+\usepackage{{graphicx}}
+\usepackage{{float}}
+\usepackage{{caption}}
+\usepackage{{hyperref}}
+
+\setlength{{\parindent}}{{0pt}}
+\setlength{{\parskip}}{{6pt}}
+
+\begin{{document}}
+
+\section*{{{title}}}
+
+\input{{figlist.tex}}
+
+\end{{document}}
+"""
+    compare_path.parent.mkdir(parents=True, exist_ok=True)
+    compare_path.write_text(tex, encoding="utf-8")
+
+
+def main():
+    ap = argparse.ArgumentParser(description="Merge two PNG sets into panel comparisons and generate LaTeX.")
+    ap.add_argument("--left", required=True, type=Path, help="Folder for set A (left/top)")
+    ap.add_argument("--right", required=True, type=Path, help="Folder for set B (right/bottom)")
+    ap.add_argument("--out", required=True, type=Path, help="Output folder for merged PNGs")
+    ap.add_argument("--texdir", required=True, type=Path, help="Output folder for LaTeX (compare.tex + figlist.tex)")
+
+    ap.add_argument("--match", choices=["name", "order"], default="name")
+    ap.add_argument("--layout", choices=["horizontal", "vertical"], default="horizontal")
+    ap.add_argument("--gap", type=int, default=20)
+    ap.add_argument("--bg", default="255,255,255", help="Background color R,G,B")
+    ap.add_argument("--label-left", default=None)
+    ap.add_argument("--label-right", default=None)
+    ap.add_argument("--prefix", default="cmp_")
+    ap.add_argument("--caption", choices=["index", "filename"], default="index")
+    ap.add_argument("--title", default="Panel comparisons")
+
+    args = ap.parse_args()
+
+    left_files = sorted(args.left.glob("*.png"), key=natural_key)
+    right_files = sorted(args.right.glob("*.png"), key=natural_key)
+    if not left_files:
+        raise SystemExit(f"No PNGs found in --left: {args.left}")
+    if not right_files:
+        raise SystemExit(f"No PNGs found in --right: {args.right}")
+
+    try:
+        bg = tuple(int(x) for x in args.bg.split(","))
+        if len(bg) != 3:
+            raise ValueError
+    except Exception:
+        raise SystemExit("--bg must be like '255,255,255'")
+
+    labels = (args.label_left, args.label_right)
+
+    # Build pairs
+    pairs: list[tuple[Path, Path, str]] = []
+    if args.match == "name":
+        right_map = {p.name: p for p in right_files}
+        missing = []
+        for lp in left_files:
+            rp = right_map.get(lp.name)
+            if rp is None:
+                missing.append(lp.name)
+            else:
+                pairs.append((lp, rp, lp.stem))
+        if missing:
+            print("WARNING: missing matches in right for:")
+            for m in missing[:25]:
+                print("  ", m)
+            if len(missing) > 25:
+                print(f"  ...and {len(missing)-25} more")
+        if not pairs:
+            raise SystemExit("No matched pairs found. Try --match order.")
+    else:
+        n = min(len(left_files), len(right_files))
+        if len(left_files) != len(right_files):
+            print(f"WARNING: different counts left={len(left_files)} right={len(right_files)}; using n={n}")
+        for i in range(n):
+            pairs.append((left_files[i], right_files[i], f"{i:03d}_{left_files[i].stem}"))
+
+    # Merge
+    args.out.mkdir(parents=True, exist_ok=True)
+    merged_files: list[Path] = []
+    for i, (lp, rp, stem) in enumerate(pairs, start=1):
+        out_name = f"{args.prefix}{i:03d}_{stem}.png"
+        out_path = args.out / out_name
+        merge_pair(
+            lp, rp, out_path,
+            gap=args.gap,
+            bg=bg,  # type: ignore[arg-type]
+            labels=labels,
+            layout=args.layout,
+        )
+        merged_files.append(out_path)
+        print(f"[{i:03d}/{len(pairs):03d}] {out_path.name}")
+
+    print(f"\nMerged PNGs written to: {args.out.resolve()}")
+
+    # Write LaTeX files with correct relative paths
+    args.texdir.mkdir(parents=True, exist_ok=True)
+    merged_rel = relpath_posix(args.texdir, args.out)
+
+    figlist_path = args.texdir / "figlist.tex"
+    compare_path = args.texdir / "compare.tex"
+    write_figlist_tex(figlist_path, merged_rel, merged_files, args.caption)
+    write_compare_tex(compare_path, args.title)
+
+    print(f"LaTeX written to: {args.texdir.resolve()}")
+    print("\nBuild PDF with:")
+    print(f"  cd {args.texdir}")
+    print("  pdflatex compare.tex")
+    print("  pdflatex compare.tex")
+
+
+if __name__ == "__main__":
+    main()

@@ -174,9 +174,208 @@ def get_band_names(num_fgmax_val):
     else:
         raise ValueError(f"Unsupported num_fgmax_val: {num_fgmax_val}")
 
+def apply_fgmax_wetness_strategy(vals, band_names, arrival_nodata=-9999.0,
+                                mask_time_bands=True, mask_min_h=False):
+    """
+    Apply wetness-based nodata masking:
+      - wet := max(h) > 0
+      - NEVER mask: x, y, AMR Level, b
+      - Mask-by-wetness: max(h), max(eta), and optionally min(h), plus optionally time bands
+      - For speed/momentum/flux: mask only where never wet (0 stays valid where wet)
 
+    Parameters
+    ----------
+    vals : list[np.ndarray]
+        Band arrays in the same order as band_names. Each shape (ny, nx).
+    band_names : list[str]
+    arrival_nodata : float
+        Output nodata value to burn in.
+    mask_time_bands : bool
+        If True, mask arg max(...) and arrival time where never wet.
+    mask_min_h : bool
+        If True, mask min(h) where never wet. If False, leave min(h) unchanged.
+    """
+    # Find required indices
+    try:
+        ih = band_names.index("max(h)")
+    except ValueError:
+        raise ValueError("Band 'max(h)' not found; cannot define wetness mask.")
+
+    wet = vals[ih] > 0
+
+    # Bands that should NEVER be masked, per your request
+    never_mask = {"x", "y", "AMR Level", "b"}
+
+    # Bands to mask where never wet (do NOT test for 0; keep 0 as valid where wet)
+    wet_masked = {"max(h)", "max(eta)"}
+
+    # These are legitimate 0 if wet, but meaningless if never wet
+    for nm in ["max(speed)", "max(momentum)", "max(momentum flux)"]:
+        if nm in band_names:
+            wet_masked.add(nm)
+
+    if mask_min_h and "min(h)" in band_names:
+        wet_masked.add("min(h)")
+
+    # Optionally mask time-like bands (0 is meaningful, but times over dry land aren’t)
+    time_like = set()
+    if mask_time_bands:
+        time_like |= {n for n in band_names if n.startswith("arg ")}
+        if "arrival time" in band_names:
+            time_like.add("arrival time")
+
+    # Apply masks
+    for i, name in enumerate(band_names):
+        if name in never_mask:
+            continue
+        if (name in wet_masked) or (name in time_like):
+            arr = vals[i]
+            vals[i] = np.where(wet, arr, arrival_nodata)
+
+    return vals
 
 def make_all_fgmax_geotiffs(
+    data_dir,
+    out_dir=".",
+    arrival_nodata=-9999,
+    output_crs="EPSG:4326",
+    compress="deflate",
+    json_metadata_path=None,
+    rundate=None,
+    mask_by_wetness=True,
+):
+    """
+    Create multi-band fgmax GeoTIFFs from fgmax000x.txt files.
+
+    Wetness-based masking strategy (if mask_by_wetness=True):
+      - Define wet := max(h) > 0
+      - NEVER mask: x, y, AMR Level, b
+      - Mask-by-wetness: max(h), max(speed), max(momentum), max(momentum flux), min(h), max(eta)
+      - Time-like bands (arg max/min..., arrival time) masked by wetness as well
+      - 0 values are preserved where wet (e.g., stagnant-but-wet speed=0 is valid)
+    """
+    import datetime
+    data_dir = Path(data_dir)
+    out_dir = Path(out_dir)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
+    metadata_by_fgno = None
+    if json_metadata_path:
+        metadata_by_fgno = load_fgmax_metadata_json(json_metadata_path)
+
+    if rundate is None:
+        fgmax_file = data_dir / "fgmax_grids.data"
+        rundate = datetime.datetime.fromtimestamp(fgmax_file.stat().st_mtime).strftime("%Y-%m-%d")
+
+    num_fgmax_val, grids = parse_fgmax_grids_data(data_dir / "fgmax_grids.data")
+    band_names = get_band_names(num_fgmax_val)
+
+    # Precompute index helpers for band masking
+    never_mask = {"x", "y", "AMR Level", "b"}
+    wet_masked = {
+        "max(h)", "max(speed)", "max(momentum)", "max(momentum flux)", "min(h)", "max(eta)"
+    }
+    time_like = {n for n in band_names if n.startswith("arg ")} | {"arrival time"}
+
+    for grid in grids:
+        fgno = grid["fgno"]
+        nx, ny = grid["nx"], grid["ny"]
+        num_points = nx * ny
+
+        txt_path = data_dir / f"fgmax{fgno:04d}.txt"
+        if not txt_path.exists():
+            print(f"Warning: missing {txt_path}, skipping")
+            continue
+
+        # fgmax text columns: x y amr b [N max vals] [N argmax times] arrival
+        num_columns = 4 + 2 * num_fgmax_val + 1
+        raw = read_fgmax_txt(txt_path, num_points, num_columns)
+
+        x = raw[:, 0].reshape(ny, nx)
+        y = raw[:, 1].reshape(ny, nx)
+        amr = raw[:, 2].reshape(ny, nx)
+        B = raw[:, 3].reshape(ny, nx)
+        arrival = raw[:, -1].reshape(ny, nx)
+
+        # Build vals list in same order as get_band_names()
+        vals = [x, y, amr, B]
+        for i in range(num_fgmax_val):
+            vals.append(raw[:, 4 + i].reshape(ny, nx))  # max values
+        for i in range(num_fgmax_val):
+            vals.append(raw[:, 4 + num_fgmax_val + i].reshape(ny, nx))  # arg max times
+        vals.append(arrival)  # arrival time
+
+        # Derived max(eta) = max(h) + B (max(h) is always first max value, at vals[4])
+        eta = vals[4] + B
+        vals.append(eta)
+
+        # Sanitize arrival sentinel: keep your original logic
+        # (If you want a different sentinel test later, we can adjust.)
+        arrival_masked = np.where(arrival < 0, arrival_nodata, arrival)
+        # arrival time is second-to-last band (before max(eta))
+        vals[-2] = arrival_masked
+
+        # Flip to match raster orientation
+        vals = [np.flipud(arr) for arr in vals]
+
+        # Apply wetness-based masking
+        if mask_by_wetness:
+            try:
+                ih = band_names.index("max(h)")
+            except ValueError:
+                raise ValueError("Band 'max(h)' not found; cannot define wetness mask.")
+
+            wet = vals[ih] > 0  # define wetness from max(h)
+
+            for i, name in enumerate(band_names):
+                if name in never_mask:
+                    continue
+
+                if (name in wet_masked) or (name in time_like):
+                    vals[i] = np.where(wet, vals[i], arrival_nodata)
+
+        transform = from_bounds(grid["x1"], grid["y1"], grid["x2"], grid["y2"], nx, ny)
+
+        profile = {
+            "driver": "GTiff",
+            "height": ny,
+            "width": nx,
+            "count": len(vals),
+            "dtype": "float32",
+            "crs": CRS.from_string(output_crs),
+            "transform": transform,
+            "nodata": arrival_nodata,
+            "compress": compress,
+        }
+
+        # Your override: zstd
+        profile.update({
+            "compress": "zstd",
+            "zstd_level": 9
+        })
+
+        tif_name = f"fgmax{fgno:04d}_{rundate}.tif" if rundate else f"fgmax{fgno:04d}.tif"
+        tif_path = out_dir / tif_name
+
+        with rasterio.open(tif_path, "w", **profile) as dst:
+            for i, arr in enumerate(vals):
+                arr = sanitize_for_float32(arr, arrival_nodata)
+                dst.write(arr.astype("float32"), i + 1)
+                dst.set_band_description(i + 1, band_names[i])
+
+            if metadata_by_fgno and fgno in metadata_by_fgno:
+                tags = {k: str(v) for k, v in metadata_by_fgno[fgno].items()}
+            else:
+                tags = create_fgmax_tag_dict(grid)
+
+            if rundate:
+                tags["rundate"] = rundate
+            dst.update_tags(**tags)
+
+        print(f"Saved {tif_path} with {len(vals)} bands.")
+
+
+def make_all_fgmax_geotiffs_deprecated(
     data_dir,
     out_dir=".",
     arrival_nodata=-9999,
@@ -227,7 +426,7 @@ def make_all_fgmax_geotiffs(
 
         # max_eta = depth + B (assumes depth is 5th column, i.e., index 4)
         eta = vals[4] + B
-        eta = np.where(arrival < 0, arrival_nodata, eta)
+        #eta = np.where(arrival < 0, arrival_nodata, eta)
         vals.append(eta)
 
         # Apply arrival mask to arrival band
@@ -235,6 +434,14 @@ def make_all_fgmax_geotiffs(
         vals[-2] = arrival_masked
 
         vals = [np.flipud(arr) for arr in vals]
+        vals = apply_fgmax_wetness_strategy(
+        vals,
+        band_names,
+        arrival_nodata=arrival_nodata,
+        mask_time_bands=True,   # recommended
+        mask_min_h=False        # per your note: min(h) is ambiguous; default False
+        )
+
 
         transform = from_bounds(grid["x1"], grid["y1"], grid["x2"], grid["y2"], nx, ny)
 
@@ -720,6 +927,9 @@ def _sanitize_for_filename(name: str, default: str) -> str:
     return name or default
 
 
+from pathlib import Path
+import rasterio
+
 def export_all_bands_to_single_tifs(
     input_tif,
     out_dir=None,
@@ -752,11 +962,8 @@ def export_all_bands_to_single_tifs(
         prefix = input_tif.stem
 
     with rasterio.open(input_tif) as src:
-        descriptions = src.descriptions  # tuple of band descriptions
-        profile = src.profile.copy()
-
-        # We are writing single-band rasters
-        profile.update(count=1)
+        descriptions = src.descriptions  # tuple of band descriptions (may be None)
+        base_profile = src.profile.copy()
 
         for band_index in range(1, src.count + 1):
             desc = descriptions[band_index - 1] if descriptions else ""
@@ -772,24 +979,29 @@ def export_all_bands_to_single_tifs(
 
             band_data = src.read(band_index)
 
-            # Update profile dtype and nodata conservatively
-            band_profile = profile.copy()
+            # Build output profile for single-band GeoTIFF
+            band_profile = base_profile.copy()
             band_profile.update(
-                height=band_data.shape[0],
-                width=band_data.shape[1],
+                count=1,
                 dtype=band_data.dtype,
                 nodata=src.nodata,
             )
 
             with rasterio.open(out_path, "w", **band_profile) as dst:
                 dst.write(band_data, 1)
-                # Carry over the band description, if any
+
+                # carry band description over
                 if desc:
                     dst.set_band_description(1, desc)
-                # Copy global tags (optional)
+
+                # copy global tags (dataset-level)
                 dst.update_tags(**src.tags())
 
+                # optionally copy band-level tags if you ever add them later
+                # dst.update_tags(1, **src.tags(band_index))
+
             print(f"Wrote band {band_index} ({desc!r}) to {out_path}")
+
 
 
 
