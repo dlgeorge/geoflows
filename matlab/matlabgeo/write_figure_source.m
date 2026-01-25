@@ -1,66 +1,212 @@
-function write_figure_source(runDir)
-%WRITE_FIGURE_SOURCE Create runDir/figure_source.txt with provenance.
+function write_figure_source(runid)
+%WRITE_FIGURE_SOURCE Write figure provenance to runid/figure_source.txt
+%
+% Requirements (per David):
+%   - Local mfiles path should be the folder containing afterframe.m etc.
+%     (i.e., BakerWest/.../mfiles), NOT the geoflows library.
+%   - Plotting folder should be parent of that local mfiles folder, and be
+%     repo-relative like the working directory.
+%   - Do NOT include Clawpack 'outputdir' line.
+%   - Run folder printed with slashes (not __).
+%   - Working directory / plotting folder / local mfiles / repo should be
+%     relative to top-level git repo (e.g., BakerWest/...), not /bulk2/...
+%   - Also print geoflows git commit (only the commit; no geoflows path label).
 
-fname = fullfile(runDir,'figure_source.txt');
-% Overwrite is allowed (caller decides when to refresh)
-
-% Data source being plotted
-if evalin('base',"exist('outputdir','var')")
-    data_outputdir = evalin('base','outputdir');
-else
-    data_outputdir = pwd;
+if nargin < 1 || isempty(runid)
+    error('write_figure_source: runid is required');
 end
 
-% Plot script locations
-setplot_path  = which('setplot2');
-afterframe_path = which('afterframe');
-beforeframe_path = which('beforeframe');
-setfig_path   = which('setfigproperties');
+if ~exist(runid,'dir')
+    mkdir(runid);
+end
 
-% Git commit for the repo containing setplot2 (best proxy for plotting code version)
-plot_commit = '(unknown)';
-plot_repo_dir = '(unknown)';
-if ~isempty(setplot_path)
-    plot_repo_dir = fileparts(setplot_path);
-    cmd = sprintf('cd "%s" && git rev-parse --short HEAD', plot_repo_dir);
-    [st,hash] = system(cmd);
-    if st == 0
-        plot_commit = strtrim(hash);
+outfile = fullfile(runid, 'figure_source.txt');
+
+% ---- basics ----
+tstamp = datestr(now, 'yyyy-mm-dd HH:MM:SS');
+host   = local_hostname();
+cwd_abs = pwd;
+
+% ---- find LOCAL mfiles folder from a local script (afterframe) ----
+afterframe_path = which('afterframe');
+if isempty(afterframe_path)
+    % fallback options if afterframe isn't on path for some reason
+    afterframe_path = which('beforeframe');
+end
+if isempty(afterframe_path)
+    afterframe_path = which('setplot2');
+end
+
+if isempty(afterframe_path)
+    % Can't reliably determine local mfiles folder; fall back to cwd
+    local_mfiles_abs = '';
+    plotfolder_abs   = '';
+else
+    local_mfiles_abs = fileparts(afterframe_path);      % .../mfiles
+    plotfolder_abs   = fileparts(local_mfiles_abs);     % parent of mfiles
+end
+
+% ---- BakerWest/app repo context from current working directory ----
+[bw_ok, bw_root_abs, bw_commit] = git_root_and_commit(cwd_abs);
+
+if bw_ok
+    bw_name   = basename(bw_root_abs);   % e.g. BakerWest
+    cwd_rel   = rel_to_repo(bw_root_abs, cwd_abs, bw_name);
+
+    if ~isempty(plotfolder_abs)
+        plotfolder_rel = rel_to_repo(bw_root_abs, plotfolder_abs, bw_name);
+    else
+        plotfolder_rel = '(unavailable)';
+    end
+
+    if ~isempty(local_mfiles_abs)
+        local_mfiles_rel = rel_to_repo(bw_root_abs, local_mfiles_abs, bw_name);
+    else
+        local_mfiles_rel = '(unavailable)';
+    end
+
+    bw_repo_label = bw_name;             % requested: show just BakerWest
+else
+    % Not in a git repo: fall back to absolute paths
+    cwd_rel         = cwd_abs;
+    plotfolder_rel  = plotfolder_abs;
+    local_mfiles_rel = local_mfiles_abs;
+    bw_repo_label   = '(not a git repo)';
+    bw_commit       = '(unavailable)';
+end
+
+% ---- geoflows commit only (determine via known geoflows function) ----
+% Anchor on a "general library" function that is NOT local:
+gf_anchor = which('plotclaw2');
+if isempty(gf_anchor)
+    gf_anchor = which('plotframe2');
+end
+if isempty(gf_anchor)
+    gf_anchor = which('printpng');  % another common general utility
+end
+
+gf_commit = '(unavailable)';
+if ~isempty(gf_anchor)
+    gf_dir = fileparts(gf_anchor);
+    [gf_ok, ~, gf_commit_tmp] = git_root_and_commit(gf_dir);
+    if gf_ok && ~isempty(gf_commit_tmp)
+        gf_commit = gf_commit_tmp;
     end
 end
 
-% Figure size (current window)
-set(gcf,'Units','pixels');
-pos = get(gcf,'Position');  % [x y w h]
-figW = pos(3); figH = pos(4);
+% ---- run folder pretty printing ----
+runid_pretty = strrep(runid, '__', filesep);
+runid_pretty = strrep(runid_pretty, '\', filesep);
+runid_pretty = strrep(runid_pretty, '/', filesep);
+runid_pretty_posix = strrep(runid_pretty, filesep, '/');
 
-% Snapshot a couple common plot vars
-PlotType = '(unknown)'; mq = '(unknown)';
-if evalin('base',"exist('PlotType','var')"), PlotType = num2str(evalin('base','PlotType')); end
-if evalin('base',"exist('mq','var')"), mq = num2str(evalin('base','mq')); end
+% ---- frame if available ----
+frame_str = '';
+try
+    Frame = evalin('base','Frame');
+    frame_str = sprintf('%d', Frame);
+catch
+end
 
-fid = fopen(fname,'w');
-fprintf(fid,"figure_source.txt\n");
-fprintf(fid,"=================\n\n");
-fprintf(fid,"Created: %s\n\n", datestr(now,'yyyy-mm-dd HH:MM:SS'));
-fprintf(fid,"Run folder:\n  %s\n\n", runDir);
-fprintf(fid,"Working directory at plot time:\n  %s\n\n", pwd);
-fprintf(fid,"Data outputdir (Clawpack 'outputdir'):\n  %s\n\n", data_outputdir);
+% ---- write file ----
+fid = fopen(outfile, 'w');
+if fid < 0
+    error('write_figure_source: Could not open %s for writing', outfile);
+end
 
-fprintf(fid,"Plot scripts:\n");
-fprintf(fid,"  setplot2:        %s\n", setplot_path);
-fprintf(fid,"  beforeframe:     %s\n", beforeframe_path);
-fprintf(fid,"  afterframe:      %s\n", afterframe_path);
-fprintf(fid,"  setfigproperties:%s\n\n", setfig_path);
+fprintf(fid, 'Figure source (provenance)\n');
+fprintf(fid, 'Generated: %s\n', tstamp);
+fprintf(fid, 'Machine: %s\n', host);
 
-fprintf(fid,"Plot code version:\n");
-fprintf(fid,"  repo dir:  %s\n", plot_repo_dir);
-fprintf(fid,"  git commit:%s\n\n", plot_commit);
+%if ~isempty(frame_str)
+%    fprintf(fid, 'Frame: %s\n', frame_str);
+%end
 
-fprintf(fid,"Plot parameters snapshot:\n");
-fprintf(fid,"  PlotType: %s\n", PlotType);
-fprintf(fid,"  mq:       %s\n\n", mq);
+fprintf(fid, 'Run folder: %s\n', runid_pretty_posix);
 
-fprintf(fid,"Figure window size (pixels): %d x %d\n", figW, figH);
+% repos and paths
+
+fprintf(fid, 'Working directory (repo-relative): %s\n', cwd_rel);
+fprintf(fid, 'Plotting folder (repo-relative): %s\n', plotfolder_rel);
+fprintf(fid, 'Local mfiles (repo-relative): %s\n', local_mfiles_rel);
+
+fprintf(fid, 'Repo: %s\n', bw_repo_label);
+fprintf(fid, 'Git commit: %s\n', bw_commit);
+
+fprintf(fid, 'Library mfiles: geoflows/matlab\n');
+fprintf(fid, 'Geoflows git commit: %s\n', gf_commit);
+
+
+
 fclose(fid);
+
+end
+
+
+% ======================================================================
+% helpers
+% ======================================================================
+
+function [ok, root_abs, commit] = git_root_and_commit(path_in)
+% Find git root + commit for a given path (uses git -C).
+ok = false;
+root_abs = '';
+commit = '';
+
+cmd_root = sprintf('git -C "%s" rev-parse --show-toplevel', path_in);
+[st, out] = system(cmd_root);
+if st ~= 0
+    return
+end
+root_abs = strtrim(out);
+
+cmd_commit = sprintf('git -C "%s" rev-parse HEAD', path_in);
+[st2, out2] = system(cmd_commit);
+if st2 == 0
+    commit = strtrim(out2);
+else
+    commit = '';
+end
+
+ok = true;
+end
+
+
+function rel = rel_to_repo(repo_root_abs, target_abs, repo_name)
+% Return "repo_name/<subpath>" with POSIX slashes. If not inside root, return abs.
+rr = char(repo_root_abs);
+ta = char(target_abs);
+
+if startsWith(ta, rr)
+    sub = ta(numel(rr)+1:end);
+    sub = regexprep(sub, '^[\\/]+', '');
+    sub = strrep(sub, '\', '/');  % POSIX for readability
+    if isempty(sub)
+        rel = repo_name;
+    else
+        rel = [repo_name '/' sub];
+    end
+else
+    rel = ta;
+end
+end
+
+
+function s = local_hostname()
+[st, out] = system('hostname');
+if st == 0
+    s = strtrim(out);
+else
+    s = getenv('HOSTNAME');
+    if isempty(s), s = getenv('COMPUTERNAME'); end
+    if isempty(s), s = '(unknown)'; end
+end
+end
+
+
+function name = basename(p)
+p = char(p);
+p = regexprep(p, '[\\/]+$', '');
+[~, name, ext] = fileparts(p);
+name = [name ext];
 end
