@@ -10,3 +10,4 @@ function printjpg(fname)
 
 set(gcf,'paperunits','inches','paperposition',[0 0 3 3])
 eval(['print -djpeg90 ' fname]);
+set(gcf,'Color','w');

@@ -1,12 +1,20 @@
 function printpng(fname)
+%PRINTPNG Export PNG matching on-screen figure pixel size (WYSIWYG).
 
-% PRINTJPG prints a figure as a .jpg
-%
-%     PRINTJPG(FNAME) makes a small 3in x 3in figure suitable for
-%     putting on a webpage, and that looks better than what is obtained
-%     by shrinking down the standard output from print -djpg
-%
-% See also MAKEFRAMEGIF, PRINTJPG, and the unix command CONVERT.
+% Accept bare names like 'frame00000'
+if ~endsWith(fname,'.png')
+    out = [fname '.png'];
+else
+    out = fname;
+end
 
-set(gcf,'paperunits','inches','paperposition',[0 0 16 10.667])
-eval(['print -dpng ' fname]);
+fig = gcf;
+
+% Make print respect the on-screen figure geometry
+set(fig,'Units','pixels');
+set(fig,'PaperPositionMode','auto');
+set(fig,'InvertHardcopy','off');  % keep white background etc.
+
+% -r0 uses screen resolution (ties to pixels)
+print(fig, out, '-dpng', '-r0');
+end
