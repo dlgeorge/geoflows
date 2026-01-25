@@ -122,38 +122,40 @@ end
 % =====================================================================
 fid = fopen(outfile, 'w');
 if fid < 0
-    error('write_figure_source: Could not open %s for writing', outfile);
+    warning('write_figure_source: Could not open %s for writing', outfile);
+else
+
+    fprintf(fid, 'Figure source (provenance)\n');
+    fprintf(fid, 'Generated: %s\n', tstamp);
+    fprintf(fid, 'Machine: %s\n', host);
+
+    %if ~isempty(frame_str)
+    %    fprintf(fid, 'Frame: %s\n', frame_str);
+    %end
+
+    fprintf(fid, 'Run folder: %s\n', runid_pretty_posix);
+
+    if has_extent
+        fprintf(fid, 'Spatial extent:\n');
+        fprintf(fid, '  Lower-left (xll, yll): (%.0f, %.0f)\n', x1, y1);
+        fprintf(fid, '  Upper-right (xur, yur): (%.0f, %.0f)\n', x2, y2);
+    end
+
+
+    % repos and paths
+    fprintf(fid, 'Working directory (repo-relative): %s\n', cwd_rel);
+    fprintf(fid, 'Plotting folder (repo-relative): %s\n', plotfolder_rel);
+    fprintf(fid, 'Local mfiles (repo-relative): %s\n', local_mfiles_rel);
+
+    fprintf(fid, 'Repo: %s\n', bw_repo_label);
+    fprintf(fid, 'Git commit: %s\n', bw_commit);
+
+    fprintf(fid, 'Library mfiles: geoflows/matlab\n');
+    fprintf(fid, 'Geoflows git commit: %s\n', gf_commit);
+
+    fclose(fid);
+
 end
-
-fprintf(fid, 'Figure source (provenance)\n');
-fprintf(fid, 'Generated: %s\n', tstamp);
-fprintf(fid, 'Machine: %s\n', host);
-
-%if ~isempty(frame_str)
-%    fprintf(fid, 'Frame: %s\n', frame_str);
-%end
-
-fprintf(fid, 'Run folder: %s\n', runid_pretty_posix);
-
-if has_extent
-    fprintf(fid, 'Spatial extent:\n');
-    fprintf(fid, '  Lower-left (xll, yll): (%.0f, %.0f)\n', x1, y1);
-    fprintf(fid, '  Upper-right (xur, yur): (%.0f, %.0f)\n', x2, y2);
-end
-
-
-% repos and paths
-fprintf(fid, 'Working directory (repo-relative): %s\n', cwd_rel);
-fprintf(fid, 'Plotting folder (repo-relative): %s\n', plotfolder_rel);
-fprintf(fid, 'Local mfiles (repo-relative): %s\n', local_mfiles_rel);
-
-fprintf(fid, 'Repo: %s\n', bw_repo_label);
-fprintf(fid, 'Git commit: %s\n', bw_commit);
-
-fprintf(fid, 'Library mfiles: geoflows/matlab\n');
-fprintf(fid, 'Geoflows git commit: %s\n', gf_commit);
-
-fclose(fid);
 
 % ================================================================
 % Write figure_source.json (same info as text file)
@@ -166,9 +168,9 @@ meta.generated = tstamp;
 meta.machine   = host;
 
 % Frame number if available
-if ~isempty(frame_str)
-    meta.frame = str2double(frame_str);
-end
+%if ~isempty(frame_str)
+%    meta.frame = str2double(frame_str);
+%end
 
 meta.run_folder = runid_pretty_posix;
 
@@ -192,13 +194,20 @@ meta.library_mfiles      = 'geoflows/matlab';
 meta.geoflows_git_commit = gf_commit;
 
 % Write JSON
-jtxt = jsonencode(meta);
-fid = fopen(jsonfile, 'w');
-if fid < 0
-    error('write_figure_source: Could not open %s for writing', jsonfile);
+
+% Write JSON (best effort)
+try
+    jtxt = jsonencode(meta);
+    fid = fopen(jsonfile, 'w');
+    if fid < 0
+        warning('write_figure_source: Could not open %s for writing (skipping provenance JSON).', jsonfile);
+    else
+        fprintf(fid, '%s\n', jtxt);
+        fclose(fid);
+    end
+catch ME
+    warning('write_figure_source: Failed writing provenance JSON:\n%s', getReport(ME));
 end
-fprintf(fid, '%s\n', jtxt);
-fclose(fid);
 
 
 
@@ -237,7 +246,10 @@ if ~have_cfg
     end
 end
 
-if ~isempty(extent) && all(isfield(extent, {'xmin','ymin','xmax','ymax'}))
+%if ~isempty(extent) && all(isfield(extent, {'xmin','ymin','xmax','ymax'}))
+if isstruct(extent) && all(isfield(extent,{'xmin','ymin','xmax','ymax'})) && ...
+   all(cellfun(@(f) ~isempty(extent.(f)) && isfinite(extent.(f)), {'xmin','ymin','xmax','ymax'}))
+
     try
         write_extent_geojson(runid, extent, crs);
     catch ME
