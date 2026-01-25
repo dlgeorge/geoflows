@@ -1,16 +1,13 @@
 function write_figure_source(runid)
 %WRITE_FIGURE_SOURCE Write figure provenance to runid/figure_source.txt
 %
-% Requirements (per David):
+% Requirements
 %   - Local mfiles path should be the folder containing afterframe.m etc.
-%     (i.e., BakerWest/.../mfiles), NOT the geoflows library.
+%     (i.e., application_repo/.../mfiles.
 %   - Plotting folder should be parent of that local mfiles folder, and be
 %     repo-relative like the working directory.
-%   - Do NOT include Clawpack 'outputdir' line.
-%   - Run folder printed with slashes (not __).
 %   - Working directory / plotting folder / local mfiles / repo should be
-%     relative to top-level git repo (e.g., BakerWest/...), not /bulk2/...
-%   - Also print geoflows git commit (only the commit; no geoflows path label).
+%   - Also print geoflows git commit
 
 if nargin < 1 || isempty(runid)
     error('write_figure_source: runid is required');
@@ -26,6 +23,18 @@ outfile = fullfile(runid, 'figure_source.txt');
 tstamp = datestr(now, 'yyyy-mm-dd HH:MM:SS');
 host   = local_hostname();
 cwd_abs = pwd;
+
+% ---- spatial extent if available ----
+has_extent = false;
+try
+    x1 = evalin('base','x1');
+    y1 = evalin('base','y1');
+    x2 = evalin('base','x2');
+    y2 = evalin('base','y2');
+    has_extent = true;
+catch
+    has_extent = false;
+end
 
 % ---- find LOCAL mfiles folder from a local script (afterframe) ----
 afterframe_path = which('afterframe');
@@ -46,7 +55,7 @@ else
     plotfolder_abs   = fileparts(local_mfiles_abs);     % parent of mfiles
 end
 
-% ---- BakerWest/app repo context from current working directory ----
+% ----app repo context from current working directory ----
 [bw_ok, bw_root_abs, bw_commit] = git_root_and_commit(cwd_abs);
 
 if bw_ok
@@ -94,7 +103,7 @@ if ~isempty(gf_anchor)
     end
 end
 
-% ---- run folder pretty printing ----
+% ---- run folder ----
 runid_pretty = strrep(runid, '__', filesep);
 runid_pretty = strrep(runid_pretty, '\', filesep);
 runid_pretty = strrep(runid_pretty, '/', filesep);
@@ -108,7 +117,9 @@ try
 catch
 end
 
-% ---- write file ----
+% =====================================================================
+% Write TEXT file
+% =====================================================================
 fid = fopen(outfile, 'w');
 if fid < 0
     error('write_figure_source: Could not open %s for writing', outfile);
@@ -124,8 +135,14 @@ fprintf(fid, 'Machine: %s\n', host);
 
 fprintf(fid, 'Run folder: %s\n', runid_pretty_posix);
 
-% repos and paths
+if has_extent
+    fprintf(fid, 'Spatial extent:\n');
+    fprintf(fid, '  Lower-left (xll, yll): (%.0f, %.0f)\n', x1, y1);
+    fprintf(fid, '  Upper-right (xur, yur): (%.0f, %.0f)\n', x2, y2);
+end
 
+
+% repos and paths
 fprintf(fid, 'Working directory (repo-relative): %s\n', cwd_rel);
 fprintf(fid, 'Plotting folder (repo-relative): %s\n', plotfolder_rel);
 fprintf(fid, 'Local mfiles (repo-relative): %s\n', local_mfiles_rel);
@@ -136,9 +153,100 @@ fprintf(fid, 'Git commit: %s\n', bw_commit);
 fprintf(fid, 'Library mfiles: geoflows/matlab\n');
 fprintf(fid, 'Geoflows git commit: %s\n', gf_commit);
 
-
-
 fclose(fid);
+
+% ================================================================
+% Write figure_source.json (same info as text file)
+% ================================================================
+
+jsonfile = fullfile(runid, 'figure_source.json');
+
+meta = struct();
+meta.generated = tstamp;
+meta.machine   = host;
+
+% Frame number if available
+if ~isempty(frame_str)
+    meta.frame = str2double(frame_str);
+end
+
+meta.run_folder = runid_pretty_posix;
+
+% Spatial extent if available (from x1,y1,x2,y2)
+if has_extent
+    meta.extent = struct( ...
+        'xmin', x1, ...
+        'ymin', y1, ...
+        'xmax', x2, ...
+        'ymax', y2 );
+end
+
+meta.working_directory = cwd_rel;
+meta.plotting_folder   = plotfolder_rel;
+meta.local_mfiles      = local_mfiles_rel;
+
+meta.app_repo       = bw_repo_label;
+meta.app_git_commit = bw_commit;
+
+meta.library_mfiles      = 'geoflows/matlab';
+meta.geoflows_git_commit = gf_commit;
+
+% Write JSON
+jtxt = jsonencode(meta);
+fid = fopen(jsonfile, 'w');
+if fid < 0
+    error('write_figure_source: Could not open %s for writing', jsonfile);
+end
+fprintf(fid, '%s\n', jtxt);
+fclose(fid);
+
+
+
+% ================================================================
+% Determine extent + CRS and write GeoJSON bbox
+% Prefer plot_config.json if present
+% ================================================================
+
+extent = struct('xmin',[],'ymin',[],'xmax',[],'ymax',[]);
+crs = '';
+
+have_cfg = false;
+try
+    cfg = read_plot_config();
+    if isfield(cfg,'extent')
+        extent = cfg.extent;
+        have_cfg = true;
+    end
+    if isfield(cfg,'crs')
+        crs = cfg.crs;
+    end
+catch
+    % no config; fall back below
+end
+
+if ~have_cfg
+    % fallback to base workspace (your earlier x1,x2,y1,y2)
+    try
+        x1 = evalin('base','x1'); y1 = evalin('base','y1');
+        x2 = evalin('base','x2'); y2 = evalin('base','y2');
+        extent.xmin = x1; extent.ymin = y1;
+        extent.xmax = x2; extent.ymax = y2;
+    catch
+        % no extent available; skip geojson
+        extent = [];
+    end
+end
+
+if ~isempty(extent) && all(isfield(extent, {'xmin','ymin','xmax','ymax'}))
+    try
+        write_extent_geojson(runid, extent, crs);
+    catch ME
+        % keep provenance text/json even if geojson fails
+        warning('GeoJSON write failed:\n%s', getReport(ME));
+    end
+end
+
+
 
 end
 
