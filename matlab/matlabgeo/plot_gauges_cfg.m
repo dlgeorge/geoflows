@@ -1,4 +1,4 @@
-function plot_gauges_cfg(cfg, varargin)
+function plot_gauges_cfg_temp(cfg, varargin)
 %PLOT_GAUGES_CFG Plot gauge locations from setgauges*.data and/or JSON config.
 %
 % Usage:

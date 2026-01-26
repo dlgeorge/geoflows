@@ -21,18 +21,24 @@ if ~G.show
     return
 end
 
+% --- source selection ---
 source = lower(string(getfield_default(gcfg,'source','auto')));
 
-% If user provided JSON gauge items, treat "auto" as "both"
-has_json_items = isfield(gcfg,'items') && ~isempty(gcfg.items);
-if source=="auto" && has_json_items
-    source = "both";
+% accept synonyms
+switch source
+    case "setgauges"
+        source = "file";
+    case "config"
+        source = "json";
 end
 
-use_file = (source=="auto") || (source=="file") || (source=="both");
-use_json = (source=="auto") || (source=="json") || (source=="both");
+has_json_items = isfield(gcfg,'items') && ~isempty(gcfg.items);
 
-% ---- styling ----
+% In "auto": always try file gauges; also include JSON items if present
+use_file = (source=="auto") || (source=="file") || (source=="both");
+use_json = (source=="json") || (source=="both") || ((source=="auto") && has_json_items);
+
+% --- styling ---
 G.z = getfield_default(gcfg,'z',39000);
 
 G.style.marker_inner = getfield_default(gcfg,'marker_inner', struct('marker','.', 'size',18, 'color','w'));
@@ -42,7 +48,7 @@ G.style.label        = getfield_default(gcfg,'label',        struct('font_size',
 dlo          = getfield_default(gcfg,'default_label_offset',[500 500]);
 offset_by_id = getfield_default(gcfg,'label_offsets_by_id', struct());
 
-% ---- assemble gauge items with override-by-id semantics ----
+% --- assemble gauge items with override-by-id semantics ---
 % Rule:
 %   1) start with file gauges (if any)
 %   2) apply JSON items on top:
@@ -52,12 +58,19 @@ offset_by_id = getfield_default(gcfg,'label_offsets_by_id', struct());
 items = struct('id',{},'x',{},'y',{},'label',{},'label_offset',{});
 id_index = containers.Map('KeyType','char','ValueType','double');
 
-% --- helper to canonicalize id into a map key ---
-idkey = @(v) char(string(v));   % works for numeric or string ids
+% canonicalize id into a map key
+idkey = @(v) gauge_id_key(v);
 
 % 1) file gauges first
 if use_file
-    f = getfield_default(gcfg,'file','auto');  % expects gcfg.file
+    % Accept either:
+    %   gauges.setgauges_file (new; clearer)
+    %   gauges.file          (old)
+    f = getfield_default(gcfg,'setgauges_file', []);
+    if isempty(f)
+        f = getfield_default(gcfg,'file','auto');
+    end
+
     [F, ok] = read_setgauges_auto(f);
     if ok && ~isempty(F)
         for i = 1:numel(F)
@@ -85,16 +98,13 @@ if use_json && isfield(gcfg,'items') && ~isempty(gcfg.items)
             % override existing entry
             k = id_index(key);
 
-            % x/y: override only if provided/non-empty
             if isfield(J(j),'x') && ~isempty(J(j).x), items(k).x = J(j).x; end
             if isfield(J(j),'y') && ~isempty(J(j).y), items(k).y = J(j).y; end
 
-            % label: override only if provided/non-empty
             if isfield(J(j),'label') && ~isempty(J(j).label)
                 items(k).label = char(string(J(j).label));
             end
 
-            % label_offset: override only if provided/non-empty
             if isfield(J(j),'label_offset') && ~isempty(J(j).label_offset)
                 items(k).label_offset = J(j).label_offset;
             end
@@ -112,7 +122,7 @@ if isempty(items)
     return
 end
 
-% ---- convert to columns + offsets ----
+% --- convert to columns + offsets ---
 n = numel(items);
 G.id    = cell(n,1);
 G.label = cell(n,1);
@@ -122,9 +132,10 @@ G.dx    = zeros(n,1);
 G.dy    = zeros(n,1);
 
 for i = 1:n
-    G.id{i} = char(string(items(i).id));
-    G.x(i)  = items(i).x;
-    G.y(i)  = items(i).y;
+    G.id{i} = gauge_id_key(items(i).id);
+
+    G.x(i) = items(i).x;
+    G.y(i) = items(i).y;
 
     if isfield(items(i),'label') && ~isempty(items(i).label)
         G.label{i} = char(string(items(i).label));
@@ -151,18 +162,35 @@ end
 % ---------------- helpers ----------------
 
 function off = lookup_offset(m, id)
+% Look up per-id label offset from either containers.Map or struct.
+% Uses canonical id key logic so "1" and 1 map the same.
 off = [];
 if isempty(m), return; end
+
+key = gauge_id_key(id);
+
 try
     if isa(m,'containers.Map')
-        key = string(id);
-        if isKey(m,key), off = m(key); end
+        if isKey(m, key), off = m(key); end
     elseif isstruct(m)
-        key = char(string(id));
-        if isfield(m,key), off = m.(key); end
+        if isfield(m, key), off = m.(key); end
     end
 catch
     off = [];
 end
 end
 
+function k = gauge_id_key(id)
+%GAUGE_ID_KEY Canonical key for gauge IDs (numeric or string).
+% - numeric -> integer string if it's close to integer, else full string
+% - string  -> trimmed
+if isnumeric(id)
+    if isscalar(id) && isfinite(id) && abs(id - round(id)) < 1e-9
+        k = sprintf('%d', round(id));
+    else
+        k = char(string(id));
+    end
+else
+    k = strtrim(char(string(id)));
+end
+end

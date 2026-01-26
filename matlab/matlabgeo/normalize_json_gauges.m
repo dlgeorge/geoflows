@@ -51,9 +51,17 @@ try
             s.label_offset = [];
         end
 
+        if isempty(s.label_offset)
+            if isfield(it,'label_dx') && isfield(it,'label_dy')
+                s.label_offset = [it.label_dx, it.label_dy];
+            end
+        end
+
         J(end+1) = s; %#ok<AGROW>
     end
 catch
     J = struct('id',{},'x',{},'y',{},'label',{},'label_offset',{});
 end
 end
+
+
