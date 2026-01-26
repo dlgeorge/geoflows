@@ -197,6 +197,59 @@ meta.geoflows_git_commit = gf_commit;
 
 % Write JSON (best effort)
 try
+    % --- Gauges provenance + resolved gauges (from plotcache if available) ---
+    try
+        plotcfg = evalin('base','plotcfg');
+    catch
+        plotcfg = struct();
+    end
+    try
+        plotcache = evalin('base','plotcache');
+    catch
+        plotcache = struct();
+    end
+
+    meta.gauges = struct();
+
+    % What did config request?
+    if isfield(plotcfg,'gauges') && isstruct(plotcfg.gauges)
+        gcfg = plotcfg.gauges;
+        meta.gauges.show   = getfield_default(gcfg,'show',true);
+        meta.gauges.source = char(string(getfield_default(gcfg,'source','auto')));
+        % record explicit file setting if present (your config may call it 'file' or 'setgauges_file')
+        if isfield(gcfg,'file'),          meta.gauges.file_setting = gcfg.file; end
+        if isfield(gcfg,'setgauges_file'),meta.gauges.file_setting = gcfg.setgauges_file; end
+    else
+        meta.gauges.show   = false;
+        meta.gauges.source = 'none';
+    end
+
+    % What did we actually use? (resolved + overrides already applied)
+    if isfield(plotcache,'gauges') && isstruct(plotcache.gauges) && isfield(plotcache.gauges,'show')
+        G = plotcache.gauges;
+        meta.gauges.resolved_show = logical(G.show);
+
+        % include the actual detected file (if your cache stores it; see tweak below)
+        if isfield(G,'provenance') && isstruct(G.provenance)
+            meta.gauges.provenance = G.provenance;
+        end
+
+        if G.show && isfield(G,'x') && ~isempty(G.x)
+            n = numel(G.x);
+            items = repmat(struct('id',[],'x',[],'y',[],'label','','label_offset',[]), n, 1);
+            for i = 1:n
+                items(i).id = G.id{i};
+                items(i).x  = G.x(i);
+                items(i).y  = G.y(i);
+                items(i).label = G.label{i};
+                items(i).label_offset = [G.dx(i), G.dy(i)];
+            end
+            meta.gauges.items = items;
+        else
+            meta.gauges.items = [];
+        end
+    end
+
     jtxt = jsonencode(meta);
     fid = fopen(jsonfile, 'w');
     if fid < 0
@@ -251,7 +304,19 @@ if isstruct(extent) && all(isfield(extent,{'xmin','ymin','xmax','ymax'})) && ...
    all(cellfun(@(f) ~isempty(extent.(f)) && isfinite(extent.(f)), {'xmin','ymin','xmax','ymax'}))
 
     try
-        write_extent_geojson(runid, extent, crs);
+        %write_extent_geojson(runid, extent, crs);
+        % pull gauges cache if available
+        G = [];
+        try
+            plotcache = evalin('base','plotcache');
+            if isfield(plotcache,'gauges')
+                G = plotcache.gauges;
+            end
+        catch
+        end
+
+        write_plot_geometry_geojson(runid, extent, crs, G);
+
     catch ME
         % keep provenance text/json even if geojson fails
         warning('GeoJSON write failed:\n%s', getReport(ME));
