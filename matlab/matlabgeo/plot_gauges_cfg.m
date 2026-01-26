@@ -166,35 +166,4 @@ catch
 end
 end
 
-function J = normalize_json_gauges(items)
-% Accepts array of structs from jsondecode; returns struct array id,x,y,label,label_offset?
-J = struct('id',{},'x',{},'y',{},'label',{},'label_offset',{});
-try
-    if isstruct(items)
-        items = num2cell(items);
-    end
-    if iscell(items)
-        for i = 1:numel(items)
-            it = items{i};
-            if ~isstruct(it), continue; end
-            if ~isfield(it,'x') || ~isfield(it,'y') || ~isfield(it,'id'), continue; end
-            s.id = it.id;
-            s.x  = it.x;
-            s.y  = it.y;
-            if isfield(it,'label'), s.label = it.label; else, s.label = []; end
-            if isfield(it,'label_offset'), s.label_offset = it.label_offset; else, s.label_offset = []; end
-            J(end+1) = s; %#ok<AGROW>
-        end
-    end
-catch
-    J = struct('id',{},'x',{},'y',{},'label',{},'label_offset',{});
-end
-end
 
-function v = getfield_default(s, name, dflt)
-if isstruct(s) && isfield(s,name) && ~isempty(s.(name))
-    v = s.(name);
-else
-    v = dflt;
-end
-end

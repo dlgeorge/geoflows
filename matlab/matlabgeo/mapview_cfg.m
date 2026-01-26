@@ -149,29 +149,3 @@ else
 end
 end
 
-function v = getfield_default(s, name, dflt)
-if isstruct(s) && isfield(s,name) && ~isempty(s.(name))
-    v = s.(name);
-else
-    v = dflt;
-end
-end
-
-function s = onoff(tf)
-if tf, s = 'on'; else, s = 'off'; end
-end
-
-function [x, y] = anchored_point(anchor, x1,x2,y1,y2, xoff, yoff)
-switch lower(anchor)
-    case 'upper_right'
-        x = x2 - xoff;  y = y2 - yoff;
-    case 'upper_left'
-        x = x1 + xoff;  y = y2 - yoff;
-    case 'lower_right'
-        x = x2 - xoff;  y = y1 + yoff;
-    case 'lower_left'
-        x = x1 + xoff;  y = y1 + yoff;
-    otherwise
-        x = x2 - xoff;  y = y2 - yoff;
-end
-end

@@ -150,27 +150,6 @@ end
 
 % ---------------- helpers ----------------
 
-function J = normalize_json_gauges(items)
-J = struct('id',{},'x',{},'y',{},'label',{},'label_offset',{});
-try
-    if isstruct(items), items = num2cell(items); end
-    if ~iscell(items), return; end
-    for i = 1:numel(items)
-        it = items{i};
-        if ~isstruct(it), continue; end
-        if ~isfield(it,'id') || ~isfield(it,'x') || ~isfield(it,'y'), continue; end
-        s.id = it.id;
-        s.x  = it.x;
-        s.y  = it.y;
-        s.label = getfield_default(it,'label',[]);
-        s.label_offset = getfield_default(it,'label_offset',[]);
-        J(end+1) = s; %#ok<AGROW>
-    end
-catch
-    J = struct('id',{},'x',{},'y',{},'label',{},'label_offset',{});
-end
-end
-
 function off = lookup_offset(m, id)
 off = [];
 if isempty(m), return; end
@@ -187,10 +166,3 @@ catch
 end
 end
 
-function v = getfield_default(s, name, dflt)
-if isstruct(s) && isfield(s,name) && ~isempty(s.(name))
-    v = s.(name);
-else
-    v = dflt;
-end
-end
