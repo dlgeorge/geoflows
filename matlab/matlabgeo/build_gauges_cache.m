@@ -21,7 +21,14 @@ if ~G.show
     return
 end
 
-source   = lower(string(getfield_default(gcfg,'source','auto')));
+source = lower(string(getfield_default(gcfg,'source','auto')));
+
+% If user provided JSON gauge items, treat "auto" as "both"
+has_json_items = isfield(gcfg,'items') && ~isempty(gcfg.items);
+if source=="auto" && has_json_items
+    source = "both";
+end
+
 use_file = (source=="auto") || (source=="file") || (source=="both");
 use_json = (source=="auto") || (source=="json") || (source=="both");
 
@@ -35,30 +42,67 @@ G.style.label        = getfield_default(gcfg,'label',        struct('font_size',
 dlo          = getfield_default(gcfg,'default_label_offset',[500 500]);
 offset_by_id = getfield_default(gcfg,'label_offsets_by_id', struct());
 
-% ---- gather items ----
-items = struct('id',{},'x',{},'y',{},'label',{},'label_offset',{});
+% ---- assemble gauge items with override-by-id semantics ----
+% Rule:
+%   1) start with file gauges (if any)
+%   2) apply JSON items on top:
+%        - if same id exists, override x/y/label/label_offset if provided
+%        - if id is new, append
 
-% file gauges
+items = struct('id',{},'x',{},'y',{},'label',{},'label_offset',{});
+id_index = containers.Map('KeyType','char','ValueType','double');
+
+% --- helper to canonicalize id into a map key ---
+idkey = @(v) char(string(v));   % works for numeric or string ids
+
+% 1) file gauges first
 if use_file
-    f = getfield_default(gcfg,'file','auto');
+    f = getfield_default(gcfg,'file','auto');  % expects gcfg.file
     [F, ok] = read_setgauges_auto(f);
     if ok && ~isempty(F)
         for i = 1:numel(F)
-            items(end+1).id = F(i).id; %#ok<AGROW>
-            items(end).x = F(i).x;
-            items(end).y = F(i).y;
-            items(end).label = num2str(F(i).id);
-            items(end).label_offset = [];
+            it = struct();
+            it.id = F(i).id;
+            it.x  = F(i).x;
+            it.y  = F(i).y;
+            it.label = char(string(F(i).id));   % default label = id
+            it.label_offset = [];               % defer to default/by_id later
+
+            items(end+1) = it; %#ok<AGROW>
+            id_index(idkey(it.id)) = numel(items);
         end
     end
 end
 
-% json gauges (extras)
-if use_json
-    if isfield(gcfg,'items') && ~isempty(gcfg.items)
-        J = normalize_json_gauges(gcfg.items);
-        for i = 1:numel(J)
-            items(end+1) = J(i); %#ok<AGROW>
+% 2) JSON items override / append
+if use_json && isfield(gcfg,'items') && ~isempty(gcfg.items)
+    J = normalize_json_gauges(gcfg.items);
+
+    for j = 1:numel(J)
+        key = idkey(J(j).id);
+
+        if isKey(id_index, key)
+            % override existing entry
+            k = id_index(key);
+
+            % x/y: override only if provided/non-empty
+            if isfield(J(j),'x') && ~isempty(J(j).x), items(k).x = J(j).x; end
+            if isfield(J(j),'y') && ~isempty(J(j).y), items(k).y = J(j).y; end
+
+            % label: override only if provided/non-empty
+            if isfield(J(j),'label') && ~isempty(J(j).label)
+                items(k).label = char(string(J(j).label));
+            end
+
+            % label_offset: override only if provided/non-empty
+            if isfield(J(j),'label_offset') && ~isempty(J(j).label_offset)
+                items(k).label_offset = J(j).label_offset;
+            end
+
+        else
+            % append new item
+            items(end+1) = J(j); %#ok<AGROW>
+            id_index(key) = numel(items);
         end
     end
 end
