@@ -132,8 +132,8 @@ G.dx    = zeros(n,1);
 G.dy    = zeros(n,1);
 
 for i = 1:n
-    G.id{i} = gauge_id_key(items(i).id);
-
+    %G.id{i} = gauge_id_key(items(i).id);
+    G.id{i} = items(i).id;
     G.x(i) = items(i).x;
     G.y(i) = items(i).y;
 

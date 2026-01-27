@@ -4,9 +4,23 @@ function J = normalize_json_gauges(items)
 % Accepts:
 %   - cell array of structs
 %   - struct array
+%   - scalar struct
+%
+% Requires:
+%   - id
+%
+% Optional:
+%   - x, y              (only needed for new gauges)
+%   - label
+%   - label_offset      [dx dy]
+%   - label_dx, label_dy (legacy alternative)
 %
 % Produces struct array with fields:
-%   id, x, y, label (optional), label_offset (optional)
+%   id, x, y, label, label_offset
+%
+% Semantics:
+%   - If x/y are missing, entry is treated as an OVERRIDE for an existing gauge id
+%   - build_gauges_cache decides how to merge
 
 J = struct('id',{},'x',{},'y',{},'label',{},'label_offset',{});
 
@@ -15,13 +29,10 @@ try
         return
     end
 
-    % allow struct array
+    % normalize input → cell array
     if isstruct(items) && ~isscalar(items)
         items = num2cell(items);
-    end
-
-    % allow scalar struct
-    if isstruct(items) && isscalar(items)
+    elseif isstruct(items)
         items = {items};
     end
 
@@ -32,36 +43,50 @@ try
     for i = 1:numel(items)
         it = items{i};
         if ~isstruct(it), continue; end
-        if ~isfield(it,'id') || ~isfield(it,'x') || ~isfield(it,'y'), continue; end
+        if ~isfield(it,'id'), continue; end
 
         s = struct();
         s.id = it.id;
-        s.x  = it.x;
-        s.y  = it.y;
 
+        % x/y optional (override-only allowed)
+        if isfield(it,'x') && ~isempty(it.x)
+            s.x = it.x;
+        else
+            s.x = [];
+        end
+
+        if isfield(it,'y') && ~isempty(it.y)
+            s.y = it.y;
+        else
+            s.y = [];
+        end
+
+        % label optional
         if isfield(it,'label') && ~isempty(it.label)
             s.label = it.label;
         else
             s.label = [];
         end
 
+        % label_offset preferred
         if isfield(it,'label_offset') && ~isempty(it.label_offset)
             s.label_offset = it.label_offset;
         else
             s.label_offset = [];
         end
 
+        % legacy dx/dy fallback
         if isempty(s.label_offset)
-            if isfield(it,'label_dx') && isfield(it,'label_dy')
+            if isfield(it,'label_dx') && isfield(it,'label_dy') ...
+                    && ~isempty(it.label_dx) && ~isempty(it.label_dy)
                 s.label_offset = [it.label_dx, it.label_dy];
             end
         end
 
         J(end+1) = s; %#ok<AGROW>
     end
+
 catch
     J = struct('id',{},'x',{},'y',{},'label',{},'label_offset',{});
 end
 end
-
-
