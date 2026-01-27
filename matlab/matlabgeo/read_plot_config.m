@@ -1,10 +1,10 @@
 function cfg = read_plot_config(varargin)
-%READ_PLOT_CONFIG Read plot_config.json near local application mfiles.
+%READ_PLOT_CONFIG Read plot_config.json near local application mfiles (localconfig).
 %
 % Usage:
 %   cfg = read_plot_config()                      % uses afterframe.m location
 %   cfg = read_plot_config('anchor','afterframe') % or 'setplot2', etc.
-%   cfg = read_plot_config('path','/.../mfiles')   % explicit folder
+%   cfg = read_plot_config('path','/.../localconfig')   % explicit folder
 %   cfg = read_plot_config('strict',true)         % error if missing
 
 p = inputParser;
