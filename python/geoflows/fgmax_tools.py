@@ -2,35 +2,30 @@
 """
 fgmax_tools.py
 
-Utilities for reading GeoClaw/D-Claw fgmax outputs and writing GeoTIFFs.
+GeoClaw/D-Claw fgmax post-processing utilities.
 
-Key behaviors / changes (2026-01-29):
-- Consistent "best" GeoTIFF creation options everywhere we WRITE outputs:
-    - compress = ZSTD (level 9)
-    - predictor = 3 for float rasters (2 for integer)
-    - tiled = True, blocksize = 256x256
-    - bigtiff = IF_SAFER
-- Keeps band descriptions and dataset tags.
-- Fixes a long-standing parse bug in parse_fgmax_grids_data(): header parsing now reads RHS of '=' / ':'.
-- Removes duplicate legacy readers; keeps one robust reader (read_fgmax_txt).
-- Provides a small helper to build a consistent output profile and apply "best" creation options.
+DROP-IN NOTES (2026-01-29):
+- Backward compatible: make_all_fgmax_geotiffs(..., compress="deflate") still works.
+- Default output is "best compression" for float rasters:
+    - compress="zstd", zstd_level=9
+    - predictor=3 (float predictor)
+    - tiled=True with 256x256 blocks
+    - bigtiff="if_safer"
+- All GeoTIFF-writing functions in this module now use the same best defaults
+  (unless you explicitly disable via a function argument).
 
 Assumptions:
-- fgmax000x.txt column structure:
-    col 1-4: x y AMR B
-    then N max values
-    then N argmax times
-    then arrival time
-- Derived band max(eta) = max(h) + B
+- fgmaxXXXX.txt columns: x y amr b [N max vals] [N argmax times] arrival
+- Derived band max(eta) = max(h) + b
 """
 
 from __future__ import annotations
 
+import datetime
 import json
 import re
-import datetime
 from pathlib import Path
-from typing import Dict, List, Tuple, Optional
+from typing import Dict, List, Tuple, Optional, Union
 
 import numpy as np
 import rasterio
@@ -41,7 +36,7 @@ from rasterio.merge import merge
 
 
 # --------------------------------------------------------------------------------------
-# GeoTIFF "best" creation defaults (applied to all outputs we WRITE)
+# GeoTIFF "best" creation defaults
 # --------------------------------------------------------------------------------------
 
 BEST_TIFF_CREATION_DEFAULTS = dict(
@@ -51,17 +46,11 @@ BEST_TIFF_CREATION_DEFAULTS = dict(
     blockxsize=256,
     blockysize=256,
     bigtiff="if_safer",
-    # predictor added dynamically based on dtype
+    # predictor is set dynamically based on dtype
 )
 
 
 def _predictor_for_dtype(dtype) -> int:
-    """
-    Choose GeoTIFF predictor based on dtype.
-    - 3: floating point predictor (best for float32/float64 grids)
-    - 2: horizontal differencing (integers)
-    - 1: none
-    """
     dt = np.dtype(dtype)
     if dt.kind == "f":
         return 3
@@ -72,13 +61,52 @@ def _predictor_for_dtype(dtype) -> int:
 
 def apply_best_tiff_creation_options(profile: Dict) -> Dict:
     """
-    Return a copy of profile with best creation options applied.
-    Sets predictor based on dtype in profile (default predictor=3 for float rasters).
+    Apply best GeoTIFF creation options to a rasterio profile.
+
+    Sets predictor based on dtype:
+      - float -> predictor 3
+      - int   -> predictor 2
     """
     p = dict(profile)
     p.update(BEST_TIFF_CREATION_DEFAULTS)
+    p["predictor"] = _predictor_for_dtype(p.get("dtype", "float32"))
+    return p
+
+
+def apply_requested_compression_options(
+    profile: Dict,
+    compress: Optional[str],
+    zstd_level: int = 9,
+    blocksize: int = 256,
+) -> Dict:
+    """
+    Backward-compatible compression handler.
+    - If compress is None: keep whatever is already in profile.
+    - If compress == "zstd": keep zstd_level, predictor, tiling, etc.
+    - If compress != "zstd": remove zstd_level (avoid GDAL complaints).
+    Always enforces tiling and predictor consistency for the dtype.
+    """
+    p = dict(profile)
+
+    if compress is not None:
+        p["compress"] = str(compress).lower()
+
+    # Ensure tiling and blocks exist (good for compression & access)
+    p.setdefault("tiled", True)
+    p["blockxsize"] = int(blocksize)
+    p["blockysize"] = int(blocksize)
+
     # Ensure predictor consistent with dtype
     p["predictor"] = _predictor_for_dtype(p.get("dtype", "float32"))
+
+    if p.get("compress") == "zstd":
+        p["zstd_level"] = int(zstd_level)
+    else:
+        p.pop("zstd_level", None)
+
+    # BigTIFF safeguard
+    p.setdefault("bigtiff", "if_safer")
+
     return p
 
 
@@ -86,7 +114,7 @@ def apply_best_tiff_creation_options(profile: Dict) -> Dict:
 # Metadata helpers
 # --------------------------------------------------------------------------------------
 
-def load_fgmax_metadata_json(json_path: str | Path) -> Dict[int, dict]:
+def load_fgmax_metadata_json(json_path: Union[str, Path]) -> Dict[int, dict]:
     """
     Load fgmax metadata from a JSON file.
     Returns a dictionary keyed by fgno.
@@ -112,11 +140,11 @@ def create_fgmax_tag_dict(fgmeta: dict) -> Dict[str, str]:
 # fgmax_grids.data parsing
 # --------------------------------------------------------------------------------------
 
-def parse_fgmax_grids_data(data_path: str | Path) -> Tuple[int, List[dict]]:
+def parse_fgmax_grids_data(data_path: Union[str, Path]) -> Tuple[int, List[dict]]:
     """
     Parse fgmax_grids.data and return (num_fgmax_val, grids).
 
-    Fix: header parsing now reads the RHS of '=' or ':'.
+    Fix: header parsing reads RHS of '=' or ':'.
     """
     data_path = Path(data_path)
     with open(data_path, "r") as f:
@@ -128,18 +156,12 @@ def parse_fgmax_grids_data(data_path: str | Path) -> Tuple[int, List[dict]]:
 
     for i, line in enumerate(lines):
         if "num_fgmax_val" in line and ("=" in line or ":" in line):
-            try:
-                rhs = line.split("=", 1)[1] if "=" in line else line.split(":", 1)[1]
-                num_fgmax_val = int(rhs.strip().split()[0])
-            except Exception as e:
-                raise ValueError(f"Error parsing num_fgmax_val from line: {line}") from e
+            rhs = line.split("=", 1)[1] if "=" in line else line.split(":", 1)[1]
+            num_fgmax_val = int(rhs.strip().split()[0])
 
         if "num_fgmax_grids" in line and ("=" in line or ":" in line):
-            try:
-                rhs = line.split("=", 1)[1] if "=" in line else line.split(":", 1)[1]
-                num_fgmax_grids = int(rhs.strip().split()[0])
-            except Exception as e:
-                raise ValueError(f"Error parsing num_fgmax_grids from line: {line}") from e
+            rhs = line.split("=", 1)[1] if "=" in line else line.split(":", 1)[1]
+            num_fgmax_grids = int(rhs.strip().split()[0])
 
         if num_fgmax_val is not None and num_fgmax_grids is not None:
             header_end_index = i + 1
@@ -161,7 +183,7 @@ def parse_fgmax_grids_data(data_path: str | Path) -> Tuple[int, List[dict]]:
         idx += 1
         return type_(val)
 
-    for igrid in range(num_fgmax_grids):
+    for _ in range(num_fgmax_grids):
         fgno = next_value_as(int)
         tstart_max = next_value_as(float)
         tend_max = next_value_as(float)
@@ -202,23 +224,17 @@ def parse_fgmax_grids_data(data_path: str | Path) -> Tuple[int, List[dict]]:
 
 def get_band_names(num_fgmax_val: int) -> List[str]:
     if num_fgmax_val == 1:
-        return [
-            "x", "y", "AMR Level", "b",
-            "max(h)", "arg max(h)", "arrival time", "max(eta)"
-        ]
+        return ["x", "y", "AMR Level", "b",
+                "max(h)", "arg max(h)", "arrival time", "max(eta)"]
     if num_fgmax_val == 2:
-        return [
-            "x", "y", "AMR Level", "b",
-            "max(h)", "max(speed)", "arg max(h)", "arg max(speed)",
-            "arrival time", "max(eta)"
-        ]
+        return ["x", "y", "AMR Level", "b",
+                "max(h)", "max(speed)", "arg max(h)", "arg max(speed)",
+                "arrival time", "max(eta)"]
     if num_fgmax_val == 5:
-        return [
-            "x", "y", "AMR Level", "b",
-            "max(h)", "max(speed)", "max(momentum)", "max(momentum flux)", "min(h)",
-            "arg max(h)", "arg max(speed)", "arg max(momentum)", "arg max(momentum flux)", "arg min(h)",
-            "arrival time", "max(eta)"
-        ]
+        return ["x", "y", "AMR Level", "b",
+                "max(h)", "max(speed)", "max(momentum)", "max(momentum flux)", "min(h)",
+                "arg max(h)", "arg max(speed)", "arg max(momentum)", "arg max(momentum flux)", "arg min(h)",
+                "arrival time", "max(eta)"]
     raise ValueError(f"Unsupported num_fgmax_val: {num_fgmax_val}")
 
 
@@ -246,11 +262,9 @@ def apply_fgmax_wetness_strategy(
 
     never_mask = {"x", "y", "AMR Level", "b"}
     wet_masked = {"max(h)", "max(eta)"}
-
     for nm in ["max(speed)", "max(momentum)", "max(momentum flux)"]:
         if nm in band_names:
             wet_masked.add(nm)
-
     if mask_min_h and "min(h)" in band_names:
         wet_masked.add("min(h)")
 
@@ -276,13 +290,13 @@ def apply_fgmax_wetness_strategy(
 # --------------------------------------------------------------------------------------
 
 def read_fgmax_txt(
-    txt_path: str | Path,
+    txt_path: Union[str, Path],
     num_points: int,
     num_columns: int,
     nodata_fill: float = -9999.0,
 ) -> np.ndarray:
     """
-    Read fgmax000x.txt into an array (num_points, num_columns) float32.
+    Read fgmaxXXXX.txt into an array (num_points, num_columns) float32.
 
     - Skips short lines.
     - On malformed token(s), falls back to per-column parsing with nodata_fill.
@@ -304,14 +318,12 @@ def read_fgmax_txt(
                 floats = [float(tok.replace(")", "").replace("(", "")) for tok in tokens[:num_columns]]
                 data[filled, :] = floats
             except ValueError:
-                # Fallback: parse each token individually
                 row = np.full((num_columns,), nodata_fill, dtype=np.float32)
                 for col in range(num_columns):
                     tok = tokens[col].replace(")", "").replace("(", "")
                     try:
                         row[col] = float(tok)
                     except ValueError:
-                        # keep nodata_fill
                         pass
                 data[filled, :] = row
 
@@ -320,16 +332,12 @@ def read_fgmax_txt(
                 break
 
     if filled < num_points:
-        print(f"Warning: only {filled} of {num_points} points read")
-        data = data[:filled]
+        raise ValueError(f"{txt_path} only read {filled} of expected {num_points} points.")
 
     return data
 
 
 def sanitize_for_float32(arr: np.ndarray, fill_val: float) -> np.ndarray:
-    """
-    Replace extreme sentinels and clip to float32 representable range.
-    """
     arr = np.where(arr < -1e20, fill_val, arr)
     return np.clip(arr, np.finfo(np.float32).min, np.finfo(np.float32).max)
 
@@ -339,11 +347,12 @@ def sanitize_for_float32(arr: np.ndarray, fill_val: float) -> np.ndarray:
 # --------------------------------------------------------------------------------------
 
 def make_all_fgmax_geotiffs(
-    data_dir: str | Path,
-    out_dir: str | Path = ".",
+    data_dir: Union[str, Path],
+    out_dir: Union[str, Path] = ".",
     arrival_nodata: float = -9999.0,
     output_crs: str = "EPSG:4326",
-    json_metadata_path: Optional[str | Path] = None,
+    compress: str = "zstd",  # backward compatible
+    json_metadata_path: Optional[Union[str, Path]] = None,
     rundate: Optional[str] = None,
     mask_by_wetness: bool = True,
     mask_time_bands: bool = True,
@@ -352,13 +361,11 @@ def make_all_fgmax_geotiffs(
     zstd_level: int = 9,
 ) -> None:
     """
-    Create multi-band fgmax GeoTIFFs from fgmax000x.txt files.
+    Create multi-band fgmax GeoTIFFs from fgmaxXXXX.txt files.
 
-    Output GeoTIFF creation options (consistent, "best"):
-      - ZSTD compression (level zstd_level)
-      - predictor=3 for float32
-      - tiled, blocksize=blocksize
-      - BIGTIFF=IF_SAFER
+    Backward-compat:
+      - compress is accepted. If you pass "deflate"/"lzw" it will use that.
+      - Best default is "zstd" + predictor + tiling.
     """
     data_dir = Path(data_dir)
     out_dir = Path(out_dir)
@@ -387,12 +394,6 @@ def make_all_fgmax_geotiffs(
         num_columns = 4 + 2 * num_fgmax_val + 1
         raw = read_fgmax_txt(txt_path, num_points, num_columns, nodata_fill=arrival_nodata)
 
-        if raw.shape[0] != num_points:
-            raise ValueError(
-                f"{txt_path} read {raw.shape[0]} rows but expected {num_points}. "
-                f"(If file is incomplete, decide how you want to pad.)"
-            )
-
         x = raw[:, 0].reshape(ny, nx)
         y = raw[:, 1].reshape(ny, nx)
         amr = raw[:, 2].reshape(ny, nx)
@@ -410,9 +411,8 @@ def make_all_fgmax_geotiffs(
         eta = vals[4] + B
         vals.append(eta)
 
-        # Arrival sentinel mask (keep your original convention: arrival < 0 => nodata)
-        arrival_masked = np.where(arrival < 0, arrival_nodata, arrival)
-        vals[-2] = arrival_masked  # arrival time band
+        # Arrival sentinel mask: arrival < 0 => nodata
+        vals[-2] = np.where(arrival < 0, arrival_nodata, arrival)
 
         # Flip to match raster orientation
         vals = [np.flipud(arr) for arr in vals]
@@ -439,39 +439,34 @@ def make_all_fgmax_geotiffs(
             nodata=arrival_nodata,
         )
 
-        # Apply best creation options + requested tuning
+        # Best defaults, then honor requested compression (backward compatible)
         profile = apply_best_tiff_creation_options(profile)
-        profile.update(
-            zstd_level=int(zstd_level),
-            blockxsize=int(blocksize),
-            blockysize=int(blocksize),
+        profile = apply_requested_compression_options(
+            profile,
+            compress=compress,
+            zstd_level=zstd_level,
+            blocksize=blocksize,
         )
 
         tif_name = f"fgmax{fgno:04d}_{rundate}.tif" if rundate else f"fgmax{fgno:04d}.tif"
         tif_path = out_dir / tif_name
 
         with rasterio.open(tif_path, "w", **profile) as dst:
-            for i, arr in enumerate(vals, start=1):
+            for bi, arr in enumerate(vals, start=1):
                 arr2 = sanitize_for_float32(arr, arrival_nodata).astype(np.float32, copy=False)
-                dst.write(arr2, i)
-                dst.set_band_description(i, band_names[i - 1])
+                dst.write(arr2, bi)
+                dst.set_band_description(bi, band_names[bi - 1])
 
-            # Tags
             if metadata_by_fgno and fgno in metadata_by_fgno:
                 tags = {k: str(v) for k, v in metadata_by_fgno[fgno].items()}
             else:
                 tags = create_fgmax_tag_dict(grid)
 
-            if rundate:
-                tags["rundate"] = rundate
-
-            # record compression settings for provenance
-            tags["compress"] = str(profile.get("compress"))
-            tags["zstd_level"] = str(profile.get("zstd_level"))
-            tags["predictor"] = str(profile.get("predictor"))
-            tags["tiled"] = str(profile.get("tiled"))
-            tags["blockxsize"] = str(profile.get("blockxsize"))
-            tags["blockysize"] = str(profile.get("blockysize"))
+            tags["rundate"] = rundate
+            # write creation options to tags (nice provenance)
+            for k in ["compress", "zstd_level", "predictor", "tiled", "blockxsize", "blockysize", "bigtiff"]:
+                if k in profile:
+                    tags[k] = str(profile[k])
 
             dst.update_tags(**tags)
 
@@ -479,19 +474,21 @@ def make_all_fgmax_geotiffs(
 
 
 # --------------------------------------------------------------------------------------
-# Single-band extraction / export helpers
+# Single-band helpers (consistent best compression by default)
 # --------------------------------------------------------------------------------------
 
 def extract_single_band(
-    input_tif: str | Path,
-    output_tif: str | Path,
+    input_tif: Union[str, Path],
+    output_tif: Union[str, Path],
     band_index: int,
     force_best_compression: bool = True,
+    compress: Optional[str] = None,
+    zstd_level: int = 9,
+    blocksize: int = 256,
 ) -> None:
     """
-    Extract a single band (1-based index) from a multi-band GeoTIFF.
-    If force_best_compression=True, output is written with the BEST creation options
-    (ZSTD+predictor+tiling) regardless of the input compression.
+    Extract a single band (1-based) from a multiband GeoTIFF.
+    If force_best_compression=True, output written with best options (unless compress overrides).
     """
     input_tif = Path(input_tif)
     output_tif = Path(output_tif)
@@ -499,19 +496,17 @@ def extract_single_band(
     with rasterio.open(input_tif) as src:
         band_data = src.read(band_index)
         profile = src.profile.copy()
-        profile.update(
-            count=1,
-            dtype=band_data.dtype,
-            nodata=src.nodata,
-        )
+        profile.update(count=1, dtype=band_data.dtype, nodata=src.nodata)
+
         if force_best_compression:
             profile = apply_best_tiff_creation_options(profile)
 
+        if compress is not None:
+            profile = apply_requested_compression_options(profile, compress=compress, zstd_level=zstd_level, blocksize=blocksize)
+
         with rasterio.open(output_tif, "w", **profile) as dst:
             dst.write(band_data, 1)
-            # copy dataset-level tags
             dst.update_tags(**src.tags())
-            # keep band description if present
             desc = src.descriptions[band_index - 1] if src.descriptions else None
             if desc:
                 dst.set_band_description(1, desc)
@@ -526,11 +521,14 @@ def _sanitize_for_filename(name: str, default: str) -> str:
 
 
 def export_all_bands_to_single_tifs(
-    input_tif: str | Path,
-    out_dir: Optional[str | Path] = None,
+    input_tif: Union[str, Path],
+    out_dir: Optional[Union[str, Path]] = None,
     prefix: Optional[str] = None,
     include_band_index: bool = True,
     force_best_compression: bool = True,
+    compress: Optional[str] = None,
+    zstd_level: int = 9,
+    blocksize: int = 256,
 ) -> None:
     """
     Export each band of a multiband GeoTIFF to its own single-band GeoTIFF.
@@ -554,22 +552,20 @@ def export_all_bands_to_single_tifs(
             default_name = f"band{band_index:02d}"
             slug = _sanitize_for_filename(desc, default=default_name)
 
-            if include_band_index:
-                out_name = f"{prefix}_b{band_index:02d}_{slug}.tif"
-            else:
-                out_name = f"{prefix}_{slug}.tif"
-
+            out_name = f"{prefix}_b{band_index:02d}_{slug}.tif" if include_band_index else f"{prefix}_{slug}.tif"
             out_path = out_dir / out_name
-            band_data = src.read(band_index)
 
+            band_data = src.read(band_index)
             band_profile = base_profile.copy()
-            band_profile.update(
-                count=1,
-                dtype=band_data.dtype,
-                nodata=src.nodata,
-            )
+            band_profile.update(count=1, dtype=band_data.dtype, nodata=src.nodata)
+
             if force_best_compression:
                 band_profile = apply_best_tiff_creation_options(band_profile)
+
+            if compress is not None:
+                band_profile = apply_requested_compression_options(
+                    band_profile, compress=compress, zstd_level=zstd_level, blocksize=blocksize
+                )
 
             with rasterio.open(out_path, "w", **band_profile) as dst:
                 dst.write(band_data, 1)
@@ -581,15 +577,18 @@ def export_all_bands_to_single_tifs(
 
 
 # --------------------------------------------------------------------------------------
-# Align / crop / merge single-band rasters (consistent best compression)
+# Align / crop / merge single-band rasters (best compression by default)
 # --------------------------------------------------------------------------------------
 
 def align_and_crop_single_band_rasters(
-    input_tifs: List[str | Path],
-    output_tif: str | Path,
+    input_tifs: List[Union[str, Path]],
+    output_tif: Union[str, Path],
     nodata_value: float = -9999.0,
     resampling: Resampling = Resampling.nearest,
     force_best_compression: bool = True,
+    compress: Optional[str] = None,
+    zstd_level: int = 9,
+    blocksize: int = 256,
 ) -> None:
     """
     Align and merge single-band rasters using first-raster priority.
@@ -650,98 +649,16 @@ def align_and_crop_single_band_rasters(
         if force_best_compression:
             profile = apply_best_tiff_creation_options(profile)
 
+        if compress is not None:
+            profile = apply_requested_compression_options(profile, compress=compress, zstd_level=zstd_level, blocksize=blocksize)
+        else:
+            # even if no override, keep blocksize/zstd_level consistent when using best defaults
+            profile = apply_requested_compression_options(profile, compress=profile.get("compress"), zstd_level=zstd_level, blocksize=blocksize)
+
         with rasterio.open(output_tif, "w", **profile) as dst:
             dst.write(merged.astype(np.float32, copy=False), 1)
 
-        # Optional stats tags on band 1
-        with rasterio.open(output_tif, "r+") as dst:
-            data = dst.read(1, masked=True)
-            # Avoid warnings if all nodata
-            if data.count() > 0:
-                dst.update_tags(
-                    1,
-                    STATISTICS_MINIMUM=float(data.min()),
-                    STATISTICS_MAXIMUM=float(data.max()),
-                    STATISTICS_MEAN=float(data.mean()),
-                    STATISTICS_STDDEV=float(data.std()),
-                )
-
         print(f"Merged single-band raster written to {output_tif}")
-
-    finally:
-        for src in sources:
-            src.close()
-
-
-def align_and_crop_to_common_extent(
-    tif_paths: List[str | Path],
-    out_path: str | Path,
-    resampling: Resampling = Resampling.bilinear,
-    force_best_compression: bool = True,
-) -> None:
-    """
-    Reproject/crop all inputs to a common grid (union bounds at finest resolution)
-    and merge them (rasterio.merge.merge). Writes a multi-band output.
-    """
-    tif_paths = [Path(p) for p in tif_paths]
-    out_path = Path(out_path)
-
-    sources = [rasterio.open(p) for p in tif_paths]
-    try:
-        crs = sources[0].crs
-        for src in sources:
-            if src.crs != crs:
-                raise ValueError("All input rasters must have the same CRS.")
-
-        bounds_list = [src.bounds for src in sources]
-        lefts, bottoms, rights, tops = zip(*[(b.left, b.bottom, b.right, b.top) for b in bounds_list])
-        union_bounds = (min(lefts), min(bottoms), max(rights), max(tops))
-
-        res_x = min(src.res[0] for src in sources)
-        res_y = min(src.res[1] for src in sources)
-
-        from rasterio.transform import from_origin
-        transform = from_origin(union_bounds[0], union_bounds[3], res_x, res_y)
-        width = int((union_bounds[2] - union_bounds[0]) / res_x)
-        height = int((union_bounds[3] - union_bounds[1]) / res_y)
-
-        aligned = []
-        for src in sources:
-            data = np.empty((src.count, height, width), dtype=np.float32)
-            for i in range(1, src.count + 1):
-                reproject(
-                    source=rasterio.band(src, i),
-                    destination=data[i - 1],
-                    src_transform=src.transform,
-                    src_crs=src.crs,
-                    dst_transform=transform,
-                    dst_crs=crs,
-                    resampling=resampling,
-                )
-            aligned.append(data)
-
-        merged_data, merged_transform = merge(
-            aligned,
-            res=(res_x, res_y),
-            bounds=union_bounds,
-        )
-
-        profile = sources[0].profile.copy()
-        profile.update(
-            height=merged_data.shape[1],
-            width=merged_data.shape[2],
-            transform=merged_transform,
-            count=merged_data.shape[0],
-            dtype="float32",
-        )
-
-        if force_best_compression:
-            profile = apply_best_tiff_creation_options(profile)
-
-        with rasterio.open(out_path, "w", **profile) as dst:
-            dst.write(merged_data.astype(np.float32, copy=False))
-
-        print(f"Merged raster saved to {out_path}")
 
     finally:
         for src in sources:
@@ -756,7 +673,7 @@ def extract_band_all(
     fgmax_nos: List[int],
     date_str: str,
     band_index: int,
-    output_dir: str | Path = ".",
+    output_dir: Union[str, Path] = ".",
 ) -> None:
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -772,14 +689,12 @@ def merge_band_subset(
     fgmax_nos: List[int],
     date_str: str,
     band_index: int,
-    output_path: str | Path,
-    input_dir: str | Path = ".",
+    output_path: Union[str, Path],
+    input_dir: Union[str, Path] = ".",
     nodata_value: float = -9999.0,
 ) -> None:
     input_dir = Path(input_dir)
-    input_tifs = [
-        input_dir / f"fgmax{no:04d}_{date_str}_band{band_index}.tif" for no in fgmax_nos
-    ]
+    input_tifs = [input_dir / f"fgmax{no:04d}_{date_str}_band{band_index}.tif" for no in fgmax_nos]
     align_and_crop_single_band_rasters(
         input_tifs,
         Path(output_path),
