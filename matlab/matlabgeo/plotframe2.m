@@ -296,10 +296,23 @@ for ng = 1:ngrids,
   if (PlotType>=13)
     % for plotting DigClaw output: plots both topography and flow
     % 13: suface plots colored by pressure
-    % 14: surface plots colored by depth
     view_arg = 2;
     dig_plot2;
   end
+
+  if (PlotType>=13)
+    if (PlotType == 15)
+        dclaw_plot2;   
+        % json config of plotting and provenance
+        % mq is literal: 
+        % mq=1..5 maps to h,hu,hv,hm,p (no implicit velocity, no pressure normalization)
+        % extra/derived fields come from config (e.g., velocity_norm, scaled_excess_pressure)
+    else
+        dig_plot2;     % old dclaw plotting
+    end
+  end
+
+
   
 
 if exist('aftergrid')==2
