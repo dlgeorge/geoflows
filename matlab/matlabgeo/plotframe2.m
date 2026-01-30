@@ -293,14 +293,11 @@ for ng = 1:ngrids,
     geo_plot2;
   end
   
+    % ------------------------------------------------------------
+  % D-Claw / DigClaw style plots
+  % ------------------------------------------------------------
   if (PlotType>=13)
-    % for plotting DigClaw output: plots both topography and flow
-    % 13: suface plots colored by pressure
-    view_arg = 2;
-    dig_plot2;
-  end
-
-  if (PlotType>=13)
+    view_arg=2;
     if (PlotType == 15)
         dclaw_plot2;   
         % json config of plotting and provenance
@@ -308,7 +305,7 @@ for ng = 1:ngrids,
         % mq=1..5 maps to h,hu,hv,hm,p (no implicit velocity, no pressure normalization)
         % extra/derived fields come from config (e.g., velocity_norm, scaled_excess_pressure)
     else
-        dig_plot2;     % old dclaw plotting
+        dig_plot2;     % legacy dclaw plotting
     end
   end
 
@@ -369,3 +366,5 @@ if exist('afterframe')==2
 end;
 
 hold off
+
+
