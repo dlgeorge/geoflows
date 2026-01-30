@@ -321,7 +321,11 @@ def make_panel_comparisons(
         grid_rows=grid_rows,
         grid_gap=grid_gap,
     )
-    _write_compare_tex(compare_path, title)
+
+    # comparison line in the PDF title
+    compare_line = f"{left.name}  vs  {right.name}"
+    _write_compare_tex(compare_path, title, compare_line)
+
 
     if verbose:
         print(f"LaTeX written to: {tex_dir.resolve()}")
@@ -790,7 +794,20 @@ def _write_figlist_tex(
     figlist_path.write_text("".join(lines), encoding="utf-8")
 
 
-def _write_compare_tex(compare_path: Path, title: str) -> None:
+def _write_compare_tex(compare_path: Path, title: str, subtitle: str) -> None:
+    def tex_escape(s: str) -> str:
+        return (
+            s.replace("\\", r"\textbackslash{}")
+             .replace("_", r"\_")
+             .replace("#", r"\#")
+             .replace("%", r"\%")
+             .replace("&", r"\&")
+             .replace("{", r"\{")
+             .replace("}", r"\}")
+        )
+
+    subtitle_tex = tex_escape(subtitle)
+
     tex = rf"""\documentclass[11pt]{{article}}
 \usepackage[margin=0.5in]{{geometry}}
 \usepackage{{graphicx}}
@@ -802,6 +819,7 @@ def _write_compare_tex(compare_path: Path, title: str) -> None:
 \begin{{document}}
 
 \section*{{{title}}}
+{{\small\emph{{{subtitle_tex}}}}}
 
 \input{{figlist.tex}}
 
@@ -809,3 +827,5 @@ def _write_compare_tex(compare_path: Path, title: str) -> None:
 """
     compare_path.parent.mkdir(parents=True, exist_ok=True)
     compare_path.write_text(tex, encoding="utf-8")
+
+
