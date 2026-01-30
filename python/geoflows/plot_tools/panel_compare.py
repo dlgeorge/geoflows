@@ -429,8 +429,14 @@ def _choose_auto_layout(a_path: Path, b_path: Path, target_aspect: float = 1.3) 
 def _git_info(path: Path) -> dict:
     """
     Return git metadata for the repo containing `path`, or {} if not in a git repo.
+
+    `path` may be a file or directory.
     """
     try:
+        path = Path(path).resolve()
+        if path.is_file():
+            path = path.parent
+
         root = subprocess.check_output(
             ["git", "-C", str(path), "rev-parse", "--show-toplevel"],
             stderr=subprocess.DEVNULL,
@@ -465,6 +471,7 @@ def _git_info(path: Path) -> dict:
         }
     except Exception:
         return {}
+
 
 
 def _sha256(path: Path, chunk_size: int = 1024 * 1024) -> str:
