@@ -17,6 +17,7 @@ based on left/right directory basenames:
   _cmp_<left>__VS__<right>/
     merged_panels/
     tex/
+    PROVENANCE.json   (optional)
 
 By default this is created under the current working directory. You can change
 the parent by passing root=<path>.
@@ -27,6 +28,26 @@ layout can be:
 - "horizontal": side-by-side (matches heights)
 - "vertical"  : top/bottom   (matches widths)
 - "auto"      : choose horizontal vs vertical based on the first pair's aspect ratio
+
+Provenance
+----------
+By default, provenance=True writes PROVENANCE.json into the comparison output root.
+Optionally, set provenance_dir to write an additional *versioned* copy suitable for
+committing in your local script repo, e.g.:
+
+  provenance_dir=Path("_provenance")
+  provenance_tag="SIR_vs_2025-12-31"
+
+This will also write:
+  _provenance/PROVENANCE__<runid>__sir_vs_2025-12-31.json
+
+The provenance record includes:
+- geoflows git commit/branch/dirty (inferred from this file location)
+- local repo git commit/branch/dirty (inferred from current working directory)
+- python executable + version, hostname, timestamp
+- resolved output paths
+- parameters used
+- list of matched pairs used (filenames + basic stat info, and optional sha256)
 """
 
 from __future__ import annotations
@@ -34,6 +55,10 @@ from __future__ import annotations
 import os
 import re
 import math
+import json
+import socket
+import subprocess
+from datetime import datetime, timezone
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Optional, Tuple, List, Union
@@ -53,6 +78,8 @@ class PanelComparisonResult:
     match_mode: str
     layout: str
     pdf_mode: str
+    provenance_path: Optional[Path]
+    provenance_versioned_path: Optional[Path]
 
 
 def make_panel_comparisons(
@@ -77,6 +104,10 @@ def make_panel_comparisons(
     grid_rows: int = 3,
     grid_gap: str = r"0.02\textwidth",
     verbose: bool = True,
+    provenance: bool = True,
+    provenance_dir: Optional[PathLike] = None,
+    provenance_tag: Optional[str] = None,
+    provenance_hash_files: bool = False,
 ) -> PanelComparisonResult:
     """
     Merge two PNG sets into panel comparisons and generate LaTeX.
@@ -127,6 +158,17 @@ def make_panel_comparisons(
         TeX dimension for spacing between grid items.
     verbose : bool
         Print progress.
+
+    Provenance
+    ----------
+    provenance : bool
+        If True, write out_root/PROVENANCE.json.
+    provenance_dir : Optional[PathLike]
+        If provided, also write a versioned provenance JSON here for git tracking.
+    provenance_tag : Optional[str]
+        Optional tag appended to versioned provenance filename.
+    provenance_hash_files : bool
+        If True, compute SHA256 for each paired input file (slower but strongest).
 
     Returns
     -------
@@ -192,6 +234,57 @@ def make_panel_comparisons(
         if verbose:
             print(f"Auto layout chose: {resolved_layout}")
 
+    # Determine a single "output root" for provenance
+    out_root = out_dir.parent if out_dir.name == "merged_panels" else out_dir
+
+    # Provenance run id
+    run_id = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+
+    args_dict = dict(
+        left=str(left),
+        right=str(right),
+        out=str(out),
+        texdir=str(texdir),
+        root=str(root) if root is not None else None,
+        match=match,
+        layout=layout,
+        gap=gap,
+        bg=list(bg),
+        label_left=label_left,
+        label_right=label_right,
+        no_labels=no_labels,
+        prefix=prefix,
+        caption=caption,
+        title=title,
+        pdf_mode=pdf_mode,
+        grid_cols=grid_cols,
+        grid_rows=grid_rows,
+        grid_gap=grid_gap,
+        provenance=provenance,
+        provenance_dir=str(provenance_dir) if provenance_dir is not None else None,
+        provenance_tag=provenance_tag,
+        provenance_hash_files=provenance_hash_files,
+    )
+
+    provenance_path = None
+    provenance_versioned_path = None
+    if provenance:
+        provenance_path, provenance_versioned_path = _write_provenance_json(
+            out_root=out_root,
+            left_dir=left,
+            right_dir=right,
+            out_dir=out_dir,
+            tex_dir=tex_dir,
+            args_dict=args_dict,
+            pairs=pairs,
+            resolved_layout=resolved_layout,
+            run_id=run_id,
+            provenance_dir=Path(provenance_dir) if provenance_dir is not None else None,
+            provenance_tag=provenance_tag,
+            provenance_hash_files=provenance_hash_files,
+            verbose=verbose,
+        )
+
     # Merge
     out_dir.mkdir(parents=True, exist_ok=True)
     merged_files: list[Path] = []
@@ -247,6 +340,8 @@ def make_panel_comparisons(
         match_mode=match,
         layout=resolved_layout,
         pdf_mode=pdf_mode,
+        provenance_path=provenance_path,
+        provenance_versioned_path=provenance_versioned_path,
     )
 
 
@@ -308,7 +403,7 @@ def _choose_auto_layout(a_path: Path, b_path: Path, target_aspect: float = 1.3) 
 
     Then pick whichever is closer to target_aspect (default ~1.3), measured in log space.
     """
-    from PIL import Image  # local import keeps dependency scoped to this module
+    from PIL import Image
 
     with Image.open(a_path) as a, Image.open(b_path) as b:
         wa, ha = a.size
@@ -321,6 +416,177 @@ def _choose_auto_layout(a_path: Path, b_path: Path, target_aspect: float = 1.3) 
     dv = abs(math.log(aspect_v / target_aspect))
 
     return "horizontal" if dh <= dv else "vertical"
+
+
+# -------------------------
+# Provenance helpers
+# -------------------------
+
+def _git_info(path: Path) -> dict:
+    """
+    Return git metadata for the repo containing `path`, or {} if not in a git repo.
+    """
+    try:
+        root = subprocess.check_output(
+            ["git", "-C", str(path), "rev-parse", "--show-toplevel"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+
+        commit = subprocess.check_output(
+            ["git", "-C", root, "rev-parse", "HEAD"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+
+        branch = subprocess.check_output(
+            ["git", "-C", root, "rev-parse", "--abbrev-ref", "HEAD"],
+            stderr=subprocess.DEVNULL,
+            text=True,
+        ).strip()
+
+        dirty = bool(
+            subprocess.check_output(
+                ["git", "-C", root, "status", "--porcelain"],
+                stderr=subprocess.DEVNULL,
+                text=True,
+            ).strip()
+        )
+
+        return {
+            "repo_root": root,
+            "commit": commit,
+            "branch": branch,
+            "dirty": dirty,
+        }
+    except Exception:
+        return {}
+
+
+def _sha256(path: Path, chunk_size: int = 1024 * 1024) -> str:
+    import hashlib
+    h = hashlib.sha256()
+    with open(path, "rb") as f:
+        while True:
+            b = f.read(chunk_size)
+            if not b:
+                break
+            h.update(b)
+    return h.hexdigest()
+
+
+def _write_provenance_json(
+    *,
+    out_root: Path,
+    left_dir: Path,
+    right_dir: Path,
+    out_dir: Path,
+    tex_dir: Path,
+    args_dict: dict,
+    pairs: list[tuple[Path, Path, str]],
+    resolved_layout: str,
+    run_id: str,
+    provenance_dir: Optional[Path],
+    provenance_tag: Optional[str],
+    provenance_hash_files: bool,
+    verbose: bool,
+) -> tuple[Path, Optional[Path]]:
+    """
+    Write provenance JSON into out_root/PROVENANCE.json and optionally into provenance_dir.
+
+    Returns (primary_path, versioned_path_or_None).
+    """
+    now = datetime.now(timezone.utc)
+    host = socket.gethostname()
+
+    geoflows_repo = _git_info(Path(__file__).resolve())
+    local_repo = _git_info(Path.cwd().resolve())
+
+    # Basic counts (fast) and optional hashing (slow)
+    pairs_list = []
+    for lp, rp, stem in pairs:
+        # stat once each where possible
+        lp_exists = lp.exists()
+        rp_exists = rp.exists()
+        lp_stat = lp.stat() if lp_exists else None
+        rp_stat = rp.stat() if rp_exists else None
+
+        entry = {
+            "left": lp.name,
+            "right": rp.name,
+            "stem": stem,
+            "left_rel": str(lp.relative_to(left_dir)) if _is_relative_to(lp, left_dir) else str(lp),
+            "right_rel": str(rp.relative_to(right_dir)) if _is_relative_to(rp, right_dir) else str(rp),
+            "left_size": lp_stat.st_size if lp_stat else None,
+            "right_size": rp_stat.st_size if rp_stat else None,
+            "left_mtime": lp_stat.st_mtime if lp_stat else None,
+            "right_mtime": rp_stat.st_mtime if rp_stat else None,
+        }
+        if provenance_hash_files and lp_exists and rp_exists:
+            entry["left_sha256"] = _sha256(lp)
+            entry["right_sha256"] = _sha256(rp)
+        pairs_list.append(entry)
+
+    prov = {
+        "run_id": run_id,
+        "timestamp_utc": now.isoformat(),
+        "hostname": host,
+        "cwd": str(Path.cwd().resolve()),
+        "python": {
+            "executable": str(Path(os.sys.executable).resolve()),
+            "version": os.sys.version,
+        },
+        "git": {
+            "geoflows": geoflows_repo,
+            "local_repo": local_repo,
+        },
+        "inputs": {
+            "left_dir": str(left_dir.resolve()),
+            "right_dir": str(right_dir.resolve()),
+            "n_left_png": len(list(left_dir.glob("*.png"))),
+            "n_right_png": len(list(right_dir.glob("*.png"))),
+        },
+        "outputs": {
+            "out_root": str(out_root.resolve()),
+            "merged_dir": str(out_dir.resolve()),
+            "tex_dir": str(tex_dir.resolve()),
+        },
+        "parameters": args_dict,
+        "resolved_layout": resolved_layout,
+        "pairs": pairs_list,
+    }
+
+    out_root.mkdir(parents=True, exist_ok=True)
+    primary_path = out_root / "PROVENANCE.json"
+    primary_path.write_text(json.dumps(prov, indent=2), encoding="utf-8")
+
+    if verbose:
+        print(f"Wrote provenance: {primary_path}")
+
+    versioned_path: Optional[Path] = None
+    if provenance_dir is not None:
+        provenance_dir.mkdir(parents=True, exist_ok=True)
+
+        tag = ""
+        if provenance_tag:
+            tag = f"__{_slugify(provenance_tag, maxlen=40)}"
+
+        versioned_name = f"PROVENANCE__{run_id}{tag}.json"
+        versioned_path = provenance_dir / versioned_name
+        versioned_path.write_text(json.dumps(prov, indent=2), encoding="utf-8")
+
+        if verbose:
+            print(f"Wrote versioned provenance: {versioned_path}")
+
+    return primary_path, versioned_path
+
+
+def _is_relative_to(p: Path, base: Path) -> bool:
+    try:
+        p.relative_to(base)
+        return True
+    except Exception:
+        return False
 
 
 # -------------------------
