@@ -140,28 +140,50 @@ def create_fgmax_tag_dict(fgmeta: dict) -> Dict[str, str]:
 # fgmax_grids.data parsing
 # --------------------------------------------------------------------------------------
 
-def parse_fgmax_grids_data(data_path: Union[str, Path]) -> Tuple[int, List[dict]]:
+def parse_fgmax_grids_data(data_path):
     """
     Parse fgmax_grids.data and return (num_fgmax_val, grids).
 
-    Fix: header parsing reads RHS of '=' or ':'.
+    Handles headers like:
+      5 =: num_fgmax_val
+      1 =: num_fgmax_grids
     """
     data_path = Path(data_path)
     with open(data_path, "r") as f:
-        lines = [line.strip() for line in f if line.strip() and not line.strip().startswith("#")]
+        lines = [line.rstrip("\n") for line in f]
+
+    # Keep non-empty non-comment "data" lines
+    data_lines = []
+    for ln in lines:
+        s = ln.strip()
+        if not s or s.startswith("#"):
+            continue
+        data_lines.append(ln)
+
+    def first_int_on_line(ln: str):
+        # take the first integer token (handles "5 =: num_fgmax_val")
+        tokens = ln.split("#", 1)[0].split()
+        for t in tokens:
+            # accept plain ints only
+            if re.fullmatch(r"[-+]?\d+", t):
+                return int(t)
+        return None
 
     num_fgmax_val = None
     num_fgmax_grids = None
     header_end_index = 0
 
-    for i, line in enumerate(lines):
-        if "num_fgmax_val" in line and ("=" in line or ":" in line):
-            rhs = line.split("=", 1)[1] if "=" in line else line.split(":", 1)[1]
-            num_fgmax_val = int(rhs.strip().split()[0])
-
-        if "num_fgmax_grids" in line and ("=" in line or ":" in line):
-            rhs = line.split("=", 1)[1] if "=" in line else line.split(":", 1)[1]
-            num_fgmax_grids = int(rhs.strip().split()[0])
+    for i, ln in enumerate(data_lines):
+        if "num_fgmax_val" in ln:
+            v = first_int_on_line(ln)
+            if v is None:
+                raise ValueError(f"Could not parse num_fgmax_val from line: {ln}")
+            num_fgmax_val = v
+        if "num_fgmax_grids" in ln:
+            v = first_int_on_line(ln)
+            if v is None:
+                raise ValueError(f"Could not parse num_fgmax_grids from line: {ln}")
+            num_fgmax_grids = v
 
         if num_fgmax_val is not None and num_fgmax_grids is not None:
             header_end_index = i + 1
@@ -170,18 +192,18 @@ def parse_fgmax_grids_data(data_path: Union[str, Path]) -> Tuple[int, List[dict]
     if num_fgmax_val is None or num_fgmax_grids is None:
         raise ValueError("Could not find 'num_fgmax_val' and 'num_fgmax_grids' in header.")
 
-    grids: List[dict] = []
-    idx = header_end_index
+    # Now parse the grid blocks from data_lines[header_end_index:]
+    grids = []
+    i = header_end_index
 
     def next_value_as(type_):
-        nonlocal idx
-        while idx < len(lines) and (not lines[idx].strip() or lines[idx].startswith("#")):
-            idx += 1
-        if idx >= len(lines):
-            raise ValueError("Unexpected end of fgmax_grids.data while parsing grid blocks.")
-        val = lines[idx].split("#", 1)[0].strip()
-        idx += 1
-        return type_(val)
+        nonlocal i
+        while i < len(data_lines):
+            val = data_lines[i].split("#", 1)[0].strip()
+            i += 1
+            if val:
+                return type_(val)
+        raise ValueError("Unexpected end of fgmax_grids.data while reading grids.")
 
     for _ in range(num_fgmax_grids):
         fgno = next_value_as(int)
@@ -196,26 +218,25 @@ def parse_fgmax_grids_data(data_path: Union[str, Path]) -> Tuple[int, List[dict]
         x1, y1 = map(float, next_value_as(str).split())
         x2, y2 = map(float, next_value_as(str).split())
 
-        grids.append(
-            dict(
-                fgno=fgno,
-                tstart_max=tstart_max,
-                tend_max=tend_max,
-                dt_check=dt_check,
-                min_level_check=min_level_check,
-                arrival_tol=arrival_tol,
-                interp_method=interp_method,
-                point_style=point_style,
-                nx=nx,
-                ny=ny,
-                x1=x1,
-                y1=y1,
-                x2=x2,
-                y2=y2,
-            )
-        )
+        grids.append(dict(
+            fgno=fgno,
+            tstart_max=tstart_max,
+            tend_max=tend_max,
+            dt_check=dt_check,
+            min_level_check=min_level_check,
+            arrival_tol=arrival_tol,
+            interp_method=interp_method,
+            point_style=point_style,
+            nx=nx,
+            ny=ny,
+            x1=x1,
+            y1=y1,
+            x2=x2,
+            y2=y2,
+        ))
 
     return num_fgmax_val, grids
+
 
 
 # --------------------------------------------------------------------------------------
