@@ -311,51 +311,96 @@ def apply_fgmax_wetness_strategy(
 # --------------------------------------------------------------------------------------
 
 def read_fgmax_txt(
-    txt_path: Union[str, Path],
-    num_points: int,
-    num_columns: int,
-    nodata_fill: float = -9999.0,
-) -> np.ndarray:
+    txt_path,
+    num_points,
+    num_columns,
+    nodata_fill=-9999.0,
+    encoding="utf-8",
+    errors="replace",
+    sentinel_threshold=-1e20,
+    max_bad_line_report=10,
+):
     """
     Read fgmaxXXXX.txt into an array (num_points, num_columns) float32.
 
-    - Skips short lines.
-    - On malformed token(s), falls back to per-column parsing with nodata_fill.
-    - Stops after reading num_points rows.
+    Robust to:
+      - non-UTF8 bytes
+      - corrupted numeric tokens (/, ;, >, replacement chars, etc.)
+      - huge negative sentinels like -0.99999e+99
+
+    Strategy:
+      - always produce exactly num_points rows (pads missing/bad rows with nodata_fill)
+      - parse in float64, sanitize (< sentinel_threshold => nodata_fill), cast to float32
+      - counts bad lines and reports a few examples
     """
     txt_path = Path(txt_path)
     print(f"reading file: {txt_path}, columns: {num_columns}")
 
-    data = np.empty((num_points, num_columns), dtype=np.float32)
+    data = np.full((num_points, num_columns), nodata_fill, dtype=np.float64)
     filled = 0
+    bad_lines = 0
+    bad_examples = []
 
-    with open(txt_path, "r") as f:
+    def _clean_token(tok: str) -> str:
+        # strip parens and common junk; keep only characters relevant to floats
+        tok = tok.replace("(", "").replace(")", "")
+        # remove any chars not used in scientific notation floats
+        tok = re.sub(r"[^0-9eE\+\-\.]", "", tok)
+        return tok
+
+    with open(txt_path, "r", encoding=encoding, errors=errors) as f:
         for lineno, line in enumerate(f, 1):
-            tokens = line.strip().split()
-            if len(tokens) < num_columns:
-                continue
-
-            try:
-                floats = [float(tok.replace(")", "").replace("(", "")) for tok in tokens[:num_columns]]
-                data[filled, :] = floats
-            except ValueError:
-                row = np.full((num_columns,), nodata_fill, dtype=np.float32)
-                for col in range(num_columns):
-                    tok = tokens[col].replace(")", "").replace("(", "")
-                    try:
-                        row[col] = float(tok)
-                    except ValueError:
-                        pass
-                data[filled, :] = row
-
-            filled += 1
             if filled >= num_points:
                 break
 
-    if filled < num_points:
-        raise ValueError(f"{txt_path} only read {filled} of expected {num_points} points.")
+            tokens = line.strip().split()
+            if len(tokens) < num_columns:
+                # keep nodata row, but still advance filled to preserve grid alignment
+                bad_lines += 1
+                if len(bad_examples) < max_bad_line_report:
+                    bad_examples.append((lineno, "too few columns"))
+                filled += 1
+                continue
 
-    return data
+            ok = True
+            row = np.full((num_columns,), nodata_fill, dtype=np.float64)
+
+            for col in range(num_columns):
+                tok = _clean_token(tokens[col])
+                if tok in ("", "+", "-", ".", "e", "E"):
+                    ok = False
+                    continue
+                try:
+                    row[col] = float(tok)
+                except Exception:
+                    ok = False
+
+            if not ok:
+                bad_lines += 1
+                if len(bad_examples) < max_bad_line_report:
+                    bad_examples.append((lineno, line.rstrip("\n")[:200]))
+
+            data[filled, :] = row
+            filled += 1
+
+    if filled < num_points:
+        # file ended early: remaining rows are already nodata_fill
+        bad_lines += (num_points - filled)
+        if len(bad_examples) < max_bad_line_report:
+            bad_examples.append((lineno if 'lineno' in locals() else -1, "EOF before expected rows"))
+
+    # sanitize huge negative sentinels before casting
+    data = np.where(data < sentinel_threshold, nodata_fill, data)
+
+    if bad_lines:
+        print(f"Warning: {bad_lines} / {num_points} rows were malformed or incomplete and were filled with nodata.")
+        for ex in bad_examples:
+            print(f"  bad row example: line {ex[0]}: {ex[1]}")
+
+    return data.astype(np.float32)
+
+
+
 
 
 def sanitize_for_float32(arr: np.ndarray, fill_val: float) -> np.ndarray:
