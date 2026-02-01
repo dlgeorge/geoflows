@@ -29,26 +29,21 @@ else
     end
 end
 
-% ---- masking (same as dig_plot_surface) ----
+% ---- masking (for AMR and dry_cutoff) ----
 set_covered_ind
-eta2colors(:,:,1) = eta2colors(:,:,1) .* covered_ind;
 
-geo_set_dry_ind
-eta2colors(:,:,1) = eta2colors(:,:,1) .* dry_ind;
+[dry_ind, alpha_ind] = dclaw_set_dry_ind(h2, dry_cutoff, alpha_cutoff);
 
-% ---- plot surface ----
-hsurf = surf(X, Y, eta2.*dry_ind.*covered_ind, eta2colors);
+mask = covered_ind .* dry_ind;  % NaNs propagate into both Z and colors
 
-if (PlotGrid(level)==1)
-    set(hsurf,'FaceColor','interp','EdgeColor',[.5 .5 .5]);
-else
-    set(hsurf,'FaceColor','interp','EdgeColor','none');
-end
+eta2colors = eta2colors .* mask;
 
+hsurf = surf(X, Y, eta2 .* mask, eta2colors);
 hsurf.AlphaData = alpha_ind;
-hsurf.AlphaDataMapping ='none';
+hsurf.AlphaDataMapping = 'none';
 hsurf.FaceAlpha = 'interp';
 hsurf.EdgeAlpha = 0.0;
+
 
 if (PlotGridEdges(level)==1)
     l1=line(xedge,0*xedge+yedge(1),eta2(:,1)+1000,'Color','k','LineWidth',1);

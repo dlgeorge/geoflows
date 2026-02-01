@@ -1,7 +1,6 @@
 % dclaw_plot2.m  (SCRIPT, drop-in style)
 %
-% Clean PlotType==13 style plot using dclaw_compute_field for coloring.
-% IMPORTANT: This is a SCRIPT on purpose so it can see plotframe2 variables:
+% for PlotType==15, 13 style plot using dclaw_compute_field for coloring.
 %   data, mx, my, xedge, yedge, mq, level, PlotTopo, PlotFlow, etc.
 %
 % mq is treated literally as the q-column index (h,hu,hv,hm,p,...).
