@@ -1,31 +1,42 @@
-% dclaw_plot_surface.m
+% dclaw_plot_surface.m  (SCRIPT)
 %
-% Like dig_plot_surface, but used by PlotType==15.
-% Assumes variables exist in caller workspace:
-%   X,Y,eta2,eta2color,flow_colormap,discrete_colormap (optional),
-%   level, PlotGrid, PlotGridEdges, xedge,yedge,
-%   hu2,h2,hv2,quiverplot,
-%   alpha_ind, covered_ind, dry_ind
+% Plot the flow surface (eta2) colored by eta2color using PlotType=15 config.
+% - DOES NOT use flow_colormap.
+% - Uses plotcfg.colorbar + fieldmeta.breaks (if present) to choose colors.
 
-while ~exist('flow_colormap','var')
-  disp('*** You must define flow_colormap (e.g. via setprob or cfg->colormap builder)')
-  break
-end
+% --- pull plotcfg / fieldmeta if available ---
+plotcfg = struct();
+fieldmeta = struct();
+try, plotcfg   = evalin('base','plotcfg');   catch, end
+try, fieldmeta = evalin('base','fieldmeta'); catch, end
 
-if exist('discrete_colormap','var')
-    eta2colors = mapzcolors(eta2color,flow_colormap,discrete_colormap);
+% --- choose colormap + discretization ---
+[C, is_discrete] = dclaw_resolve_colormap(plotcfg, fieldmeta);
+
+% map scalar -> rgb
+if is_discrete
+    eta2colors = mapzcolors(eta2color, C, 1);   % discrete_colormap=1
 else
-    eta2colors = mapzcolors(eta2color,flow_colormap);
+    % continuous colormap: mapzcolors will treat C(:,2:4) as ramp if C is Nx4,
+    % or you can just set colormap and let MATLAB scale.
+    if size(C,2) == 3
+        colormap(C);
+        % Build a truecolor array anyway for surf:
+        eta2colors = ind2rgb( ...
+            max(1, min(size(C,1), round(rescale(eta2color,1,size(C,1))))), C);
+    else
+        eta2colors = mapzcolors(eta2color, C, 0);
+    end
 end
 
-% set color to NaN in cells covered by finer grids:
+% ---- masking (same as dig_plot_surface) ----
 set_covered_ind
 eta2colors(:,:,1) = eta2colors(:,:,1) .* covered_ind;
 
-% set color to NaN in dry cells:
 geo_set_dry_ind
 eta2colors(:,:,1) = eta2colors(:,:,1) .* dry_ind;
 
+% ---- plot surface ----
 hsurf = surf(X, Y, eta2.*dry_ind.*covered_ind, eta2colors);
 
 if (PlotGrid(level)==1)
@@ -39,26 +50,12 @@ hsurf.AlphaDataMapping ='none';
 hsurf.FaceAlpha = 'interp';
 hsurf.EdgeAlpha = 0.0;
 
-% Expose surface handle for afterframe (scripts often do evalin('base','hsurf'))
-try
-    assignin('base','hsurf',hsurf);
-catch
-end
-
 if (PlotGridEdges(level)==1)
-    line(xedge,0*xedge+yedge(1),eta2(:,1)+1000,'Color','k','LineWidth',1);
-    line(xedge,0*xedge+yedge(end),eta2(:,end)+1000,'Color','k','LineWidth',1);
-    line(0*yedge+xedge(1),yedge,eta2(1,:)+1000,'Color','k','LineWidth',1);
-    line(0*yedge+xedge(end),yedge,eta2(end,:)+1000,'Color','k','LineWidth',1);
+    l1=line(xedge,0*xedge+yedge(1),eta2(:,1)+1000,'Color','k','LineWidth',1);
+    l2=line(xedge,0*xedge+yedge(end),eta2(:,end)+1000,'Color','k','LineWidth',1);
+    l3=line(0*yedge+xedge(1),yedge,eta2(1,:)+1000,'Color','k','LineWidth',1);
+    l4=line(0*yedge+xedge(end),yedge,eta2(end,:)+1000,'Color','k','LineWidth',1);
 end
 
-if (level>1 && quiverplot)
-    sq=10;
-    xq = X(1:sq:end,1:sq:end);
-    yq = Y(1:sq:end,1:sq:end);
-    zq = eta2(1:sq:end,1:sq:end) + 10.;
-    uq = hu2(1:sq:end,1:sq:end)./h2(1:sq:end,1:sq:end);
-    vq = hv2(1:sq:end,1:sq:end)./h2(1:sq:end,1:sq:end);
-    wq = 0.0*vq;
-    quiver3(xq,yq,zq,uq,vq,wq,0,'r')
-end
+% expose handle for afterframe colorbar parent
+try, assignin('base','hsurf',hsurf); catch, end

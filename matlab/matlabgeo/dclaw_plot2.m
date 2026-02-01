@@ -64,12 +64,12 @@ end
 
 % ---------------- plot topo + flow ----------------
 if PlotTopo
-    geo_plot_topo
+    dclaw_plot_topo
 end
 
 if PlotFlow
     % uses eta2 and eta2color
-    dig_plot_surface
+    dclaw_plot_surface
 end
 
 view(2)

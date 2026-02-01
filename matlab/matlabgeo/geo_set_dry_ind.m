@@ -14,3 +14,4 @@ end
 
 alpha_ind =ones(size(X));
 alpha_ind(find((h2./alpha_cutoff)<1.))=(h2(find((h2./alpha_cutoff)<1.))./alpha_cutoff).^2;%.^2;
+

@@ -78,8 +78,11 @@ if getfield_default(sb,'show',false)
     end
 end
 
-% ---- labels ----
-lbl = getfield_default(cfg,'labels',struct());
+% ---- textblocks ----
+
+% Prefer cfg.textblocks; fall back to cfg.labels for backward compatibility
+lbl = getfield_default(cfg,'textblocks', getfield_default(cfg,'labels',struct()));
+
 
 % time label (uses base t if available)
 lt = getfield_default(lbl,'time',struct());

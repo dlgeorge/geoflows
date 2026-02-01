@@ -87,7 +87,7 @@ if PlotType == 13
 
     if PlotTopo
       % plot topography:
-      geo_plot_topo
+        geo_plot_topo
       end
 
     if PlotFlow

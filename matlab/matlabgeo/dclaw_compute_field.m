@@ -1,138 +1,160 @@
-function F = dclaw_compute_field(data, mx, my, xedge, yedge, mq, plotcfg.plotcache)
-%DCLAW_COMPUTE_FIELD Compute the scalar field used to color the flow surface.
+function F = dclaw_compute_field(data, mx, my, xedge, yedge, mq, plotcfg, plotcache)
+%DCLAW_COMPUTE_FIELD Compute scalar field used to color the flow surface.
 %
 % Inputs:
-%   data    : (mx*my) x meqn array ( already transposed in plotframe2)
-%   mx,my   : grid dims
-%   xedge,yedge : edges (optional here; kept for future slope/coords-based fields)
-%   mq      : integer index into q columns
-%   plotcfg : struct from JSON (optional)
+%   data      : (mx*my) x meqn array (already transposed in plotframe2)
+%   mx,my     : grid dims
+%   xedge,yedge : edges (currently unused; kept for future coord-based fields)
+%   mq        : integer index into q columns (literal D-Claw columns)
+%   plotcfg   : struct from JSON (optional)
+%   plotcache : struct from setprob caches (optional; preferred for params)
 %
 % Output struct F:
-%   F.Z        : (mx+1) x (my+1) field for coloring (augmented edges)
-%   F.name     : canonical field name (string)
-%   F.source   : description string for provenance
-%   F.units    : optional string (may be '')
-%   F.breaks   : optional numeric vector (may be [])
-%   F.is_discrete : logical (default false)
+%   F.Z          : (mx+1) x (my+1) coloring field (edge-augmented)
+%   F.name       : canonical field name (string)
+%   F.source     : provenance string
+%   F.units      : units string (may be '')
+%   F.breaks     : vector of breaks (may be [])
+%   F.is_discrete: logical
 
-if nargin < 7, plotcfg = struct(); end
+% ---- defaults ----
+if nargin < 7 || isempty(plotcfg),   plotcfg = struct();   end
+if nargin < 8 || isempty(plotcache), plotcache = struct(); end
+F = struct('Z',[],'name',"",'source',"",'units','', 'breaks',[],'is_discrete',false);
 
-meqnS = size(data);
-meqn  = meqnS(2);
+meqn  = size(data,2);
 neta  = meqn;
 
-% --- base state (literal dclaw) ---
+% ---- base state (literal D-Claw columns) ----
 h  = reshape(data(:,1),mx,my);
 hu = reshape(data(:,2),mx,my);
 hv = reshape(data(:,3),mx,my);
 hm = reshape(data(:,4),mx,my);
 p  = reshape(data(:,5),mx,my);
 
-eta  = reshape(data(:,neta),mx,my);
-topo = reshape(data(:,neta)-data(:,1),mx,my);
+% ---- dry mask (cell-centered) ----
+dry = (h < eps_h) | ~isfinite(h);
 
-% edge-augmented helper
+% zero out conserved quantities on dry cells (prevents div-by-zero + junk)
+h(dry)  = 0;
+hu(dry) = 0;
+hv(dry) = 0;
+hm(dry) = 0;
+p(dry)  = 0;
+
+
+% (eta/topo here if you ever need them for a derived field)
+% eta  = reshape(data(:,neta),mx,my);
+% topo = reshape(data(:,neta)-data(:,1),mx,my);
+
+% ---- params: prefer plotcache.params, fallback to plotcfg.params ----
+params = struct();
+if isfield(plotcache,'params') && isstruct(plotcache.params)
+    params = plotcache.params;
+elseif isfield(plotcfg,'params') && isstruct(plotcfg.params)
+    params = plotcfg.params;
+end
+
+rho_f = getfield_default(params,'rho_f',1000.0);
+rho_s = getfield_default(params,'rho_s',2700.0);
+g     = getfield_default(params,'g',9.81);
+eps_h = getfield_default(params,'eps_h',1e-3);
+
+% ---- augmented edges (mx+1 by my+1) ----
 h2  = aug_edges(h);
 hu2 = aug_edges(hu);
 hv2 = aug_edges(hv);
 hm2 = aug_edges(hm);
 p2  = aug_edges(p);
 
-eps_h = params.eps_h;
+% ---- derived state: sv, rho (both augmented for consistent algebra) ----
+sv  = hm ./ max(h, eps_h);     % mx-by-my
+sv  = max(0, min(1, sv));      % clamp for robustness in plotting
+rho = sv .* rho_s + (1 - sv) .* rho_f;   % mx-by-my
 
-sv = hm ./ max(h, eps_h);
-sv = max(0, min(1, sv));   % clamp to [0,1]
+sv2  = aug_edges(sv);
+rho2 = aug_edges(rho);
 
-rho = sv * params.rho_s + (1 - sv) * params.rho_f;
-
-
-% derived helper state you already like
-%sv  = hm2 ./ h2;
-%rho = 2700.0*sv + 1000.0*(1.0 - sv);
-
-% --- determine requested field ---
+% ---- which field? ----
 fieldcfg = struct();
-if isstruct(plotcfg) && isfield(plotcfg,'field') && isstruct(plotcfg.field)
+if isfield(plotcfg,'field') && isstruct(plotcfg.field)
     fieldcfg = plotcfg.field;
 end
 
-% default: literal mq
 fname = "mq";
 if isfield(fieldcfg,'name') && ~isempty(fieldcfg.name)
     fname = lower(string(fieldcfg.name));
 end
 
-F = struct();
-F.units = '';
-F.breaks = [];
-F.is_discrete = false;
-
 switch fname
     case "mq"
-        qraw = zeros(mx,my);
         if isnumeric(mq) && isfinite(mq) && mq>=1 && mq<=meqn
             qraw = reshape(data(:,mq),mx,my);
+        else
+            qraw = zeros(mx,my);
         end
         F.Z = aug_edges(qraw);
         F.name = "mq";
-        F.source = sprintf('mq=%d', mq);
+        F.source = sprintf('mq=%d (literal q-column)', mq);
 
     case "velocity_norm"
-        F.Z = sqrt((hu2./h2).^2 + (hv2./h2).^2);
+        denom = max(h2, eps_h);
+        F.Z = sqrt((hu2./denom).^2 + (hv2./denom).^2);
         F.name = "velocity_norm";
-        F.source = 'derived: velocity_norm = sqrt((hu/h)^2+(hv/h)^2)';
+        F.source = 'derived: sqrt((hu/h)^2 + (hv/h)^2)';
         F.units = 'm/s';
 
     case "velocity_x"
-        F.Z = (hu2./h2);
+        denom = max(h2, eps_h);
+        F.Z = hu2 ./ denom;
         F.name = "velocity_x";
-        F.source = 'derived: velocity_x = hu/h';
+        F.source = 'derived: hu/h';
         F.units = 'm/s';
 
     case "velocity_y"
-        F.Z = (hv2./h2);
+        denom = max(h2, eps_h);
+        F.Z = hv2 ./ denom;
         F.name = "velocity_y";
-        F.source = 'derived: velocity_y = hv/h';
+        F.source = 'derived: hv/h';
         F.units = 'm/s';
 
-    case "solid_volume_fraction"
-        F.Z = sv;
+    case {"solid_volume_fraction","sv"}
+        F.Z = sv2;
         F.name = "solid_volume_fraction";
         F.source = 'derived: sv = hm/h';
         F.units = '';
 
     case "scaled_excess_pressure"
-        % default params, overridable in JSON field block
-        rho_f = getfield_default(fieldcfg,'rho_f',1000.0);
-        g     = getfield_default(fieldcfg,'g',9.81);
+        % scaled excess pressure: (p - rho_f g h) / ((rho - rho_f) g h)
+        num = p2 - rho_f * g .* h2;
+        den = (rho2 - rho_f) * g .* h2;
 
-        denom = (rho - rho_f).*g.*h2;
-        F.Z = (p2 - rho_f*g.*h2) ./ denom;
+        den = sign(den) .* max(abs(den), eps_h);   % avoid blow-ups
+        F.Z = num ./ den;
 
         F.name = "scaled_excess_pressure";
         F.source = 'derived: (p-rho_f*g*h)/((rho-rho_f)*g*h)';
         F.units = '';
 
     otherwise
-        warning('dclaw_compute_field: unknown field.name="%s" (using literal mq)', fname);
+        warning('dclaw_compute_field: unknown field.name="%s" (falling back to mq)', fname);
         qraw = reshape(data(:,mq),mx,my);
         F.Z = aug_edges(qraw);
         F.name = "mq";
-        F.source = sprintf('mq=%d', mq);
+        F.source = sprintf('mq=%d (literal q-column)', mq);
 end
 
-% Optional: field-driven discrete breaks/labels can live under plotcfg.colorbar
-% We *only* compute/store breaks here if you put them in plotcfg.field.breaks (or colorbar.breaks).
+% ---- optional discrete breaks ----
 b = [];
 if isfield(fieldcfg,'breaks') && ~isempty(fieldcfg.breaks)
     b = fieldcfg.breaks;
-elseif isfield(plotcfg,'colorbar') && isstruct(plotcfg.colorbar) && isfield(plotcfg.colorbar,'breaks') ...
-        && ~isempty(plotcfg.colorbar.breaks)
+elseif isfield(plotcfg,'colorbar') && isstruct(plotcfg.colorbar) && ...
+        isfield(plotcfg.colorbar,'breaks') && ~isempty(plotcfg.colorbar.breaks)
     b = plotcfg.colorbar.breaks;
 end
+
 if ~isempty(b)
-    F.breaks = b(:)';
+    F.breaks = b(:)';          % row vector
     F.is_discrete = true;
 end
 
@@ -147,4 +169,12 @@ A2 = zeros(mx+1,my+1);
 A2(1:mx,1:my) = A;
 A2(:,my+1) = A2(:,my);
 A2(mx+1,:) = A2(mx,:);
+end
+
+function v = getfield_default(s, name, dflt)
+if isstruct(s) && isfield(s,name) && ~isempty(s.(name))
+    v = s.(name);
+else
+    v = dflt;
+end
 end
