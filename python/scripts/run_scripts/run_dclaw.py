@@ -221,11 +221,18 @@ def check_simulation_complete(
 
     # Collect fort.tXXXX files and their indices
     fort_ts = []
-    for p in outdir.glob("fort.t*"):
-        m = re.search(r"(\d{4})$", p.name)
+    for p in outdir.iterdir():
+        m = re.match(r"^fort\.t(\d{4})$", p.name)
         if m:
             idx = int(m.group(1))
             fort_ts.append((idx, p))
+
+#    fort_ts = []
+#    for p in outdir.glob("fort.t*"):
+#        m = re.search(r"(\d{4})$", p.name)
+#        if m:
+#            idx = int(m.group(1))
+#            fort_ts.append((idx, p))
 
     if not fort_ts:
         return False, "No fort.tXXXX files found in output directory"
