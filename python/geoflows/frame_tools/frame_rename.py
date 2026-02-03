@@ -1,5 +1,5 @@
 """
-geoflows.plot_tools.frame_rename
+geoflows.frame_tools.frame_rename
 
 Copy a sequence of frame image files into a subdirectory, renaming them so the
 numeric portion represents *physical time expressed in the output units* (sec/min/hr),

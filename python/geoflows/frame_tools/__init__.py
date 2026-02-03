@@ -1,7 +1,7 @@
 """
-geoflows.plot_tools
+geoflows.frame_tools
 
-Front-door exports for plotting helpers.
+Front-door exports for frame manipulation utilities.
 
 """
 
