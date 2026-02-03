@@ -1,53 +1,24 @@
 function F = dclaw_compute_field(data, mx, my, xedge, yedge, mq, plotcfg, plotcache)
 %DCLAW_COMPUTE_FIELD Compute scalar field used to color the flow surface.
 %
-% Inputs:
-%   data      : (mx*my) x meqn array (already transposed in plotframe2)
-%   mx,my     : grid dims
-%   xedge,yedge : edges (currently unused; kept for future coord-based fields)
-%   mq        : integer index into q columns (literal D-Claw columns)
-%   plotcfg   : struct from JSON (optional)
-%   plotcache : struct from setprob caches (optional; preferred for params)
+% Supports either:
+%   (A) plotcfg.field.name = "scaled_excess_pressure" (legacy single-field)
+%   (B) plotcfg.field.active + plotcfg.field.presets.<key> (recommended)
 %
-% Output struct F:
-%   F.Z          : (mx+1) x (my+1) coloring field (edge-augmented)
-%   F.name       : canonical field name (string)
-%   F.source     : provenance string
-%   F.units      : units string (may be '')
-%   F.breaks     : vector of breaks (may be [])
-%   F.is_discrete: logical
+% In preset mode, if preset.name=="mq" you may also set preset.mq to pick
+% the literal column used for coloring (depth, pressure, etc).
 
 % ---- defaults ----
 if nargin < 7 || isempty(plotcfg),   plotcfg = struct();   end
 if nargin < 8 || isempty(plotcache), plotcache = struct(); end
+
 F = struct('Z',[],'name',"",'source',"",'units','', 'breaks',[],'is_discrete',false);
 
-meqn  = size(data,2);
-neta  = meqn;
+meqn = size(data,2);
 
-% ---- base state (literal D-Claw columns) ----
-h  = reshape(data(:,1),mx,my);
-hu = reshape(data(:,2),mx,my);
-hv = reshape(data(:,3),mx,my);
-hm = reshape(data(:,4),mx,my);
-p  = reshape(data(:,5),mx,my);
-
-% ---- dry mask (cell-centered) ----
-dry = (h < eps_h) | ~isfinite(h);
-
-% zero out conserved quantities on dry cells (prevents div-by-zero + junk)
-h(dry)  = 0;
-hu(dry) = 0;
-hv(dry) = 0;
-hm(dry) = 0;
-p(dry)  = 0;
-
-
-% (eta/topo here if you ever need them for a derived field)
-% eta  = reshape(data(:,neta),mx,my);
-% topo = reshape(data(:,neta)-data(:,1),mx,my);
-
-% ---- params: prefer plotcache.params, fallback to plotcfg.params ----
+% -------------------------------------------------------------------------
+% params: prefer plotcache.params, fallback to plotcfg.params
+% -------------------------------------------------------------------------
 params = struct();
 if isfield(plotcache,'params') && isstruct(plotcache.params)
     params = plotcache.params;
@@ -60,42 +31,90 @@ rho_s = getfield_default(params,'rho_s',2700.0);
 g     = getfield_default(params,'g',9.81);
 eps_h = getfield_default(params,'eps_h',1e-3);
 
-% ---- augmented edges (mx+1 by my+1) ----
+% A separate epsilon for denominators in non-length units (optional)
+eps_den = getfield_default(params,'eps_den',1e-12);
+
+% -------------------------------------------------------------------------
+% select field configuration (supports active+presets)
+% -------------------------------------------------------------------------
+[fieldcfg, colormapcfg, active_key] = select_active_field(plotcfg);
+
+% field name
+fname = "mq";
+if isfield(fieldcfg,'name') && ~isempty(fieldcfg.name)
+    fname = lower(string(fieldcfg.name));
+end
+
+% If the active field is literal mq, allow preset to override mq
+mq_field = mq;
+if fname == "mq" && isfield(fieldcfg,'mq') && ~isempty(fieldcfg.mq)
+    mq_field = fieldcfg.mq;
+end
+
+% -------------------------------------------------------------------------
+% base state (literal D-Claw columns), then dry-zero for plotting robustness
+% -------------------------------------------------------------------------
+h  = reshape(data(:,1),mx,my);
+hu = reshape(data(:,2),mx,my);
+hv = reshape(data(:,3),mx,my);
+hm = reshape(data(:,4),mx,my);
+p  = reshape(data(:,5),mx,my);
+
+dry = (h < eps_h) | ~isfinite(h);
+
+h(dry)  = 0;
+hu(dry) = 0;
+hv(dry) = 0;
+hm(dry) = 0;
+p(dry)  = 0;
+
+% augmented edges (mx+1 by my+1)
 h2  = aug_edges(h);
 hu2 = aug_edges(hu);
 hv2 = aug_edges(hv);
 hm2 = aug_edges(hm);
 p2  = aug_edges(p);
 
-% ---- derived state: sv, rho (both augmented for consistent algebra) ----
-sv  = hm ./ max(h, eps_h);     % mx-by-my
-sv  = max(0, min(1, sv));      % clamp for robustness in plotting
-rho = sv .* rho_s + (1 - sv) .* rho_f;   % mx-by-my
+% derived: sv, rho (cell-centered then augmented)
+sv  = hm ./ max(h, eps_h);
+sv  = max(0, min(1, sv));
+rho = sv .* rho_s + (1 - sv) .* rho_f;
 
 sv2  = aug_edges(sv);
 rho2 = aug_edges(rho);
 
-% ---- which field? ----
-fieldcfg = struct();
-if isfield(plotcfg,'field') && isstruct(plotcfg.field)
-    fieldcfg = plotcfg.field;
-end
-
-fname = "mq";
-if isfield(fieldcfg,'name') && ~isempty(fieldcfg.name)
-    fname = lower(string(fieldcfg.name));
-end
-
+% -------------------------------------------------------------------------
+% compute requested field
+% -------------------------------------------------------------------------
 switch fname
     case "mq"
-        if isnumeric(mq) && isfinite(mq) && mq>=1 && mq<=meqn
-            qraw = reshape(data(:,mq),mx,my);
+        if isnumeric(mq_field) && isfinite(mq_field) && mq_field>=1 && mq_field<=meqn
+            % Use the dry-zeroed versions when mq refers to known conserved vars
+            if mq_field == 1
+                qraw = h;
+            elseif mq_field == 2
+                qraw = hu;
+            elseif mq_field == 3
+                qraw = hv;
+            elseif mq_field == 4
+                qraw = hm;
+            elseif mq_field == 5
+                qraw = p;
+            else
+                % fall back to raw column for other indices; still mask dry to 0
+                qraw = reshape(data(:,mq_field),mx,my);
+                qraw(dry) = 0;
+            end
         else
             qraw = zeros(mx,my);
         end
         F.Z = aug_edges(qraw);
         F.name = "mq";
-        F.source = sprintf('mq=%d (literal q-column)', mq);
+        if ~isempty(active_key)
+            F.source = sprintf('preset "%s": mq=%d (literal q-column)', active_key, mq_field);
+        else
+            F.source = sprintf('mq=%d (literal q-column)', mq_field);
+        end
 
     case "velocity_norm"
         denom = max(h2, eps_h);
@@ -122,48 +141,80 @@ switch fname
         F.Z = sv2;
         F.name = "solid_volume_fraction";
         F.source = 'derived: sv = hm/h';
-        F.units = '';
 
     case "scaled_excess_pressure"
-        % scaled excess pressure: (p - rho_f g h) / ((rho - rho_f) g h)
+        % (p - rho_f g h) / ((rho - rho_f) g h)
         num = p2 - rho_f * g .* h2;
-        den = (rho2 - rho_f) * g .* h2;
+        den = (rho2 - rho_f) .* g .* h2;
 
-        den = sign(den) .* max(abs(den), eps_h);   % avoid blow-ups
+        % avoid blow-ups where rho≈rho_f or h≈0
+        den = sign(den) .* max(abs(den), eps_den);
+
         F.Z = num ./ den;
-
         F.name = "scaled_excess_pressure";
         F.source = 'derived: (p-rho_f*g*h)/((rho-rho_f)*g*h)';
-        F.units = '';
 
     otherwise
         warning('dclaw_compute_field: unknown field.name="%s" (falling back to mq)', fname);
         qraw = reshape(data(:,mq),mx,my);
+        qraw(dry) = 0;
         F.Z = aug_edges(qraw);
         F.name = "mq";
         F.source = sprintf('mq=%d (literal q-column)', mq);
 end
 
-% ---- optional discrete breaks ----
+% -------------------------------------------------------------------------
+% breaks: PlotType=15 clean place is field.colormap.breaks (or preset colormap)
+% -------------------------------------------------------------------------
 b = [];
-if isfield(fieldcfg,'breaks') && ~isempty(fieldcfg.breaks)
-    b = fieldcfg.breaks;
-elseif isfield(plotcfg,'colorbar') && isstruct(plotcfg.colorbar) && ...
-        isfield(plotcfg.colorbar,'breaks') && ~isempty(plotcfg.colorbar.breaks)
-    b = plotcfg.colorbar.breaks;
+if isstruct(colormapcfg) && isfield(colormapcfg,'breaks') && ~isempty(colormapcfg.breaks)
+    b = colormapcfg.breaks;
 end
 
 if ~isempty(b)
-    F.breaks = b(:)';          % row vector
-    F.is_discrete = true;
+    F.breaks = b(:)';     % row
+    F.is_discrete = true; % your resolver will still decide mode; this is metadata
 end
 
 end
 
-% -------------------------------------------------------------------------
+% ======================================================================
+% helpers
+% ======================================================================
+
+function [fieldcfg, colormapcfg, active_key] = select_active_field(plotcfg)
+% Return the chosen fieldcfg and its colormap sub-struct.
+active_key = '';
+
+fieldcfg = struct();
+colormapcfg = struct();
+
+if ~isstruct(plotcfg) || ~isfield(plotcfg,'field') || ~isstruct(plotcfg.field)
+    return
+end
+
+F = plotcfg.field;
+
+% Preset mode?
+if isfield(F,'active') && ~isempty(F.active) && isfield(F,'presets') && isstruct(F.presets)
+    active_key = char(string(F.active));
+    if isfield(F.presets, active_key) && isstruct(F.presets.(active_key))
+        fieldcfg = F.presets.(active_key);
+    else
+        error('dclaw_compute_field: field.active="%s" not found in field.presets', active_key);
+    end
+else
+    % Single-field mode: fieldcfg is plotcfg.field itself
+    fieldcfg = F;
+end
+
+% colormap config lives under the chosen fieldcfg, if present
+if isfield(fieldcfg,'colormap') && isstruct(fieldcfg.colormap)
+    colormapcfg = fieldcfg.colormap;
+end
+end
 
 function A2 = aug_edges(A)
-% Extend mx-by-my array to (mx+1)-by-(my+1) by repeating last row/col.
 [mx,my] = size(A);
 A2 = zeros(mx+1,my+1);
 A2(1:mx,1:my) = A;
