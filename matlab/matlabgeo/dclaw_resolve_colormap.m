@@ -1,7 +1,12 @@
 function [C, is_discrete, meta] = dclaw_resolve_colormap(plotcfg, fieldmeta)
-% Schema:
-%   plotcfg.field.active
-%   plotcfg.field.presets.<active>.colormap
+% dclaw_resolve_colormap  Resolve colormap for PlotType=15.
+%
+% Discrete semantics (PlotType=15, PT13-compatible):
+%   - "breaks" are INTERIOR bin edges (length n)
+%   - discrete colormap tables are n-by-4: [break R G B]
+%   - mapzcolors(..., C, 1) creates n+1 bins with open ends.
+%
+% We keep meta.breaks for labeling and FORCE C(:,1)=breaks for discrete mode.
 
 if nargin < 1, plotcfg = struct(); end
 if nargin < 2, fieldmeta = struct(); end
@@ -23,8 +28,6 @@ if isfield(cmcfg,'tick_label_fmt') && ~isempty(cmcfg.tick_label_fmt)
 end
 
 % breaks precedence:
-% 1) preset.colormap.breaks (null -> [] in MATLAB, so isempty() true)
-% 2) fieldmeta.breaks
 breaks = [];
 if isfield(cmcfg,'breaks') && ~isempty(cmcfg.breaks)
     breaks = cmcfg.breaks(:);
@@ -45,7 +48,7 @@ else
     C = feval(char(cmap_ref));
 end
 
-% Validate
+% Validate basic shape
 if isempty(C) || ~isnumeric(C) || ~(size(C,2)==4 || size(C,2)==3)
     error('dclaw_resolve_colormap: "%s" must return Nx4 [z R G B] or Nx3 [R G B].', cmap_ref);
 end
@@ -55,10 +58,14 @@ if is_discrete
         error('dclaw_resolve_colormap: discrete mode requires Nx4 [break R G B].');
     end
     if ~isempty(breaks)
-        if size(C,1) ~= numel(breaks)
-            error('dclaw_resolve_colormap: breaks length (%d) must match cmap rows (%d).', numel(breaks), size(C,1));
+        n = numel(breaks);
+        if size(C,1) ~= n
+            error(['dclaw_resolve_colormap: discrete mode expects cmap rows = numel(breaks).\n' ...
+                   '  numel(breaks)=%d but cmap returned %d rows.\n' ...
+                   '  Fix cmap to return n-by-4 [break R G B] (one row per break).'], n, size(C,1));
         end
-        C(:,1) = breaks;
+        % Force first column to exactly your breaks (never override with anything else)
+        C(:,1) = breaks(:);
     end
 end
 
@@ -71,5 +78,3 @@ else
     v = dflt;
 end
 end
-
-

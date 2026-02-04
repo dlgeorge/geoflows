@@ -60,11 +60,15 @@ elseif size(C,2) ~= 4
 end
 
 % Map scalar -> RGB truecolor
+% Map scalar -> RGB truecolor
 if is_discrete
-    eta2colors = mapzcolors(eta2color, C, 1);
+    breaks = cmmeta.breaks(:);
+    bin_rgb = C(:,2:4);  % C is bin-colored (nbins x4)
+    eta2colors = mapzcolors_discrete_bins(eta2color, breaks, bin_rgb, 'Closed','right');
 else
     eta2colors = mapzcolors(eta2color, C, 0);
 end
+
 
 % ----------------------------------------------------------------------
 % Masking (AMR covered + dry) -- NO ALPHA
