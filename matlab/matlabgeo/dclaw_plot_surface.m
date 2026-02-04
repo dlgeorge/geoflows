@@ -1,92 +1,118 @@
 % dclaw_plot_surface.m  (SCRIPT)
 %
 % Plot the flow surface (eta2) colored by eta2color using PlotType=15 config.
-%
-% Schema (PlotType=15, clean):
-%   plotcfg.field.colormap : controls mapping (bins, cmap_ref, breaks, tick fmt, etc.)
-%   plotcfg.field.colorbar : controls whether/how a colorbar is drawn (label, fontsize, location, etc.)
-%
-% Note: colormapping MUST happen even if plotcfg.field.colorbar.show=false.
+% NO ALPHA SUPPORT for PlotType=15 (truecolor surfaces + alpha cause errors).
+% Dry/covered masking is handled by NaN masking only.
 
-% --- pull plotcfg / fieldmeta ---
-plotcfg   = struct();
-fieldmeta = struct();
-try, plotcfg   = evalin('base','plotcfg');   catch, end
-try, fieldmeta = evalin('base','fieldmeta'); catch, end
-
-% --- resolve zcolormap table ---
-% C is either Nx4 [z R G B] (preferred) or Nx3 [R G B] (supported with auto z-range)
-[C, is_discrete, cmmeta] = dclaw_resolve_colormap(plotcfg, fieldmeta);
-
-% --- ensure we have an Nx4 zcolormap for mapzcolors ---
-if isempty(C)
-    error('dclaw_plot_surface: no colormap resolved (plotcfg.field.colormap).');
+% ----------------------------------------------------------------------
+% Pull plotcfg / fieldmeta robustly
+% ----------------------------------------------------------------------
+if ~exist('plotcfg','var') || ~isstruct(plotcfg) || ~isfield(plotcfg,'field')
+    global DCLAW_PLOT
+    if isstruct(DCLAW_PLOT) && isfield(DCLAW_PLOT,'plotcfg')
+        plotcfg = DCLAW_PLOT.plotcfg;
+    end
 end
 
-if size(C,2) == 3
-    % Continuous RGB ramp provided without z-values.
-    % Build z-values from cfg range if provided, otherwise from eta2color min/max.
-    zmin = [];
-    zmax = [];
+if ~exist('plotcfg','var') || ~isstruct(plotcfg) || ~isfield(plotcfg,'field')
+    try
+        plotcfg = evalin('base','plotcfg');
+    catch
+        plotcfg = struct();
+    end
+end
 
-    % Prefer config-supplied range
-    cmcfg = plotcfg.field.colormap;
-    if isfield(cmcfg,'range') && ~isempty(cmcfg.range) && numel(cmcfg.range) == 2
-        zmin = cmcfg.range(1);
-        zmax = cmcfg.range(2);
+if ~exist('fieldmeta','var') || ~isstruct(fieldmeta)
+    try
+        fieldmeta = evalin('base','fieldmeta');
+    catch
+        fieldmeta = struct();
+    end
+end
+
+if ~isstruct(plotcfg) || ~isfield(plotcfg,'field')
+    error('dclaw_plot_surface: plotcfg missing/invalid. Expected plotcfg.field.* for PlotType=15.');
+end
+
+% ----------------------------------------------------------------------
+% Resolve colormap table
+% ----------------------------------------------------------------------
+[C, is_discrete, cmmeta] = dclaw_resolve_colormap(plotcfg, fieldmeta);
+if isempty(C)
+    error('dclaw_plot_surface: no colormap resolved (check plotcfg.field.presets.<active>.colormap).');
+end
+
+% Ensure Nx4 for mapzcolors
+if size(C,2) == 3
+    zvals = eta2color(~isnan(eta2color));
+    if isempty(zvals)
+        zmin = 0; zmax = 1;
     else
-        % fallback: infer from data (non-NaN)
-        zvals = eta2color(~isnan(eta2color));
-        if isempty(zvals)
-            zmin = 0; zmax = 1;
-        else
-            zmin = min(zvals(:));
-            zmax = max(zvals(:));
-            if zmin == zmax
-                zmin = zmin - 0.5;
-                zmax = zmax + 0.5;
-            end
+        zmin = min(zvals(:)); zmax = max(zvals(:));
+        if zmin == zmax
+            zmin = zmin - 0.5;
+            zmax = zmax + 0.5;
         end
     end
-
-    z = linspace(zmin, zmax, size(C,1)).';
-    C = [z, C];   % Nx4
+    C = [linspace(zmin, zmax, size(C,1)).', C];
+elseif size(C,2) ~= 4
+    error('dclaw_plot_surface: resolved colormap must be Nx3 or Nx4; got %dx%d.', size(C,1), size(C,2));
 end
 
-% --- map scalar -> RGB truecolor ---
+% Map scalar -> RGB truecolor
 if is_discrete
-    eta2colors = mapzcolors(eta2color, C, 1);   % discrete bins (next)
+    eta2colors = mapzcolors(eta2color, C, 1);
 else
-    eta2colors = mapzcolors(eta2color, C, 0);   % continuous interpolation
+    eta2colors = mapzcolors(eta2color, C, 0);
 end
 
-% ---- masking (AMR + dry) ----
-set_covered_ind
-[dry_ind, alpha_ind] = dclaw_set_dry_ind(h2, dry_cutoff, alpha_cutoff);
+% ----------------------------------------------------------------------
+% Masking (AMR covered + dry) -- NO ALPHA
+% ----------------------------------------------------------------------
+if ~exist('covered_ind','var')
+    set_covered_ind
+end
 
-mask = covered_ind .* dry_ind;  % NaNs propagate into Z
+% Use dry_ind only (no alpha_ind)
+[dry_ind, ~] = dclaw_set_dry_ind(h2, dry_cutoff, alpha_cutoff);
 
-% Apply mask to Z (so topo shows through where dry)
+mask = covered_ind .* dry_ind;  % NaNs propagate
+
 Zplot = eta2 .* mask;
 
-% Apply mask to RGB (robust across MATLAB versions; no implicit expansion needed)
 eta2colors(:,:,1) = eta2colors(:,:,1) .* mask;
 eta2colors(:,:,2) = eta2colors(:,:,2) .* mask;
 eta2colors(:,:,3) = eta2colors(:,:,3) .* mask;
 
-% ---- plot ----
+% ----------------------------------------------------------------------
+% Plot (explicitly force opaque surface)
+% ----------------------------------------------------------------------
 hsurf = surf(X, Y, Zplot, eta2colors);
 
-hsurf.AlphaData = alpha_ind;
-hsurf.AlphaDataMapping = 'none';
-hsurf.FaceAlpha = 'interp';
-hsurf.EdgeAlpha = 0.0;
+% Ensure NO alpha properties are set (avoid MATLAB warnings)
+try
+    set(hsurf, 'FaceAlpha', 1.0);
+catch
+end
+try
+    set(hsurf, 'AlphaData', []);
+catch
+end
+try
+    set(hsurf, 'AlphaDataMapping', 'none');
+catch
+end
+try
+    set(hsurf, 'EdgeAlpha', 0.0);
+catch
+end
 
-if (PlotGridEdges(level)==1)
-    l1=line(xedge,0*xedge+yedge(1),eta2(:,1)+1000,'Color','k','LineWidth',1);
-    l2=line(xedge,0*xedge+yedge(end),eta2(:,end)+1000,'Color','k','LineWidth',1);
-    l3=line(0*yedge+xedge(1),yedge,eta2(1,:)+1000,'Color','k','LineWidth',1);
-    l4=line(0*yedge+xedge(end),yedge,eta2(end,:)+1000,'Color','k','LineWidth',1);
+% Optional grid edges
+if exist('PlotGridEdges','var') && numel(PlotGridEdges) >= level && PlotGridEdges(level) == 1
+    line(xedge, 0*xedge + yedge(1),   eta2(:,1)   + 1000, 'Color','k','LineWidth',1);
+    line(xedge, 0*xedge + yedge(end), eta2(:,end) + 1000, 'Color','k','LineWidth',1);
+    line(0*yedge + xedge(1),   yedge, eta2(1,:)   + 1000, 'Color','k','LineWidth',1);
+    line(0*yedge + xedge(end), yedge, eta2(end,:) + 1000, 'Color','k','LineWidth',1);
 end
 
 % expose handle for afterframe colorbar parent

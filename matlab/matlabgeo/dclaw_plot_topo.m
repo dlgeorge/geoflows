@@ -1,82 +1,116 @@
-% dclaw_plot_topo.m  (SCRIPT)
+% dclaw_plot_topo.m  (SCRIPT)  PlotType=15
 %
-% Plot topo surface for PlotType=15.
-% Uses plotcfg.topo.mode = "hillshade" or "colormap".
-% Expects variables in caller (plotframe2 scope):
-%   topo2, X, Y, level, xedge, yedge
+% PT13-style topo rendering (no hillshade):
+%   topo2colors = mapzcolors(topo2, topo_colormap)
+% with covered_ind mask.
 %
-% Writes htopo and assigns it to base.
+% JSON (recommended):
+%   plotcfg.topo.show (bool)
+%   plotcfg.topo.mode = "colormap"
+%   plotcfg.topo.z_offset (number)
+%   plotcfg.topo.colormap.mode = "constant_gray" | "cmap_ref"
+%   plotcfg.topo.colormap.gray  (0..1)            [for constant_gray]
+%   plotcfg.topo.colormap.range = [zmin zmax]     [for constant_gray OR caxis anchor]
+%   plotcfg.topo.colormap.cmap_ref (string func)  [for cmap_ref]
+%
+% Back-compat:
+%   plotcfg.topo.constant_gray (scalar) still honored if present.
+%
+% Expects in caller scope: topo2, X, Y, level, xedge, yedge
 
-% --- pull plotcfg ---
-plotcfg = struct();
-try, plotcfg = evalin('base','plotcfg'); catch, end
-
-tcfg = struct();
-if isstruct(plotcfg) && isfield(plotcfg,'topo') && isstruct(plotcfg.topo)
-    tcfg = plotcfg.topo;
+% --- pull plotcfg robustly ---
+if ~exist('plotcfg','var') || ~isstruct(plotcfg)
+    global DCLAW_PLOT
+    if isstruct(DCLAW_PLOT) && isfield(DCLAW_PLOT,'plotcfg')
+        plotcfg = DCLAW_PLOT.plotcfg;
+    else
+        try, plotcfg = evalin('base','plotcfg'); catch, plotcfg = struct(); end
+    end
 end
 
+tcfg = struct();
+if isfield(plotcfg,'topo') && isstruct(plotcfg.topo)
+    tcfg = plotcfg.topo;
+end
 if isfield(tcfg,'show') && ~isempty(tcfg.show) && ~logical(tcfg.show)
     return
 end
 
-mode = "hillshade";
-if isfield(tcfg,'mode') && ~isempty(tcfg.mode)
-    mode = lower(string(tcfg.mode));
-end
-
+% topo.mode is informational here; we always do PT13-style colormap rendering
 zoff = 0.0;
 if isfield(tcfg,'z_offset') && ~isempty(tcfg.z_offset)
     zoff = tcfg.z_offset;
 end
 
-alpha0 = 1.0;
-if isfield(tcfg,'alpha') && ~isempty(tcfg.alpha)
-    alpha0 = tcfg.alpha;
+% ----------------------------------------------------------------------
+% Build topo_colormap as Nx4 [z R G B]
+% Default is PT13 constant gray.
+% ----------------------------------------------------------------------
+% Default gray
+g = 0.72;
+
+% Prefer new schema: topo.colormap.gray
+if isfield(tcfg,'colormap') && isstruct(tcfg.colormap) && isfield(tcfg.colormap,'gray') && ~isempty(tcfg.colormap.gray)
+    g = tcfg.colormap.gray;
+end
+% Back-compat: topo.constant_gray
+if isfield(tcfg,'constant_gray') && ~isempty(tcfg.constant_gray)
+    g = tcfg.constant_gray;
+end
+g = max(0,min(1,g));
+
+% Default range
+zmin = 0; zmax = 10000;
+
+% Prefer JSON-provided range
+if isfield(tcfg,'colormap') && isstruct(tcfg.colormap) && isfield(tcfg.colormap,'range') ...
+        && ~isempty(tcfg.colormap.range) && numel(tcfg.colormap.range)==2
+    zmin = tcfg.colormap.range(1);
+    zmax = tcfg.colormap.range(2);
+end
+if ~isfinite(zmin) || ~isfinite(zmax) || zmax==zmin
+    zmin = 0; zmax = 10000;
 end
 
-% --- build base colors for topo ---
-switch mode
-    case "colormap"
-        % resolve topo colormap from cfg (preferred: cmap_ref)
-        C = dclaw_resolve_named_cmap(tcfg, "colormap");
-        topo2colors = mapzcolors(topo2, [linspace(min(topo2(:)), max(topo2(:)), size(C,1))', C]);
+topo_colormap = [zmin g g g; zmax g g g];
 
-    otherwise  % "hillshade"
-        % base color: grayscale of elevation (or use a cmap_ref if you want)
-        % scale topo to 0..1:
-        Z = topo2;
-        zmin = min(Z(:)); zmax = max(Z(:));
-        if ~isfinite(zmin) || ~isfinite(zmax) || zmax==zmin
-            base = repmat(0.5, [size(Z), 3]);
-        else
-            s = (Z - zmin) / (zmax - zmin);
-            base = cat(3, s, s, s);
+% Optional: allow cmap_ref override
+if isfield(tcfg,'colormap') && isstruct(tcfg.colormap) && ...
+   isfield(tcfg.colormap,'cmap_ref') && ~isempty(tcfg.colormap.cmap_ref)
+
+    C = [];
+    ref = char(string(tcfg.colormap.cmap_ref));
+    try
+        C = feval(ref);  % Nx3
+    catch ME
+        warning('dclaw_plot_topo: failed topo cmap_ref "%s": %s (using constant gray)', ref, ME.message);
+        C = [];
+    end
+
+    if ~isempty(C) && size(C,2)==3
+        % If range present, use it; else use per-patch topo range (PT13 behavior)
+        zmin2 = min(topo2(:)); zmax2 = max(topo2(:));
+        if isfield(tcfg.colormap,'range') && ~isempty(tcfg.colormap.range) && numel(tcfg.colormap.range)==2
+            zmin2 = tcfg.colormap.range(1);
+            zmax2 = tcfg.colormap.range(2);
         end
-
-        % hillshade intensity
-        hscfg = struct();
-        if isfield(tcfg,'hillshade') && isstruct(tcfg.hillshade)
-            hscfg = tcfg.hillshade;
+        if ~isfinite(zmin2) || ~isfinite(zmax2) || zmax2==zmin2
+            zmin2 = 0; zmax2 = 1;
         end
-        az  = getfield_default(hscfg,'az_deg',315);
-        alt = getfield_default(hscfg,'alt_deg',45);
-        k   = getfield_default(hscfg,'strength',0.75);
-
-        I = hillshade_intensity(Z, az, alt);  % 0..1
-
-        % apply shading: mix base with shaded base
-        % (k=0 -> base, k=1 -> fully shaded)
-        shade = repmat(I, [1 1 3]);
-        topo2colors = (1-k)*base + k*(base.*shade);
+        topo_colormap = [linspace(zmin2,zmax2,size(C,1)).', C];
+    end
 end
 
-% --- mask covered cells (same as legacy) ---
+% --- colors + covered mask (PT13-style) ---
+topo2colors = mapzcolors(topo2, topo_colormap);
+
 set_covered_ind
 topo2colors(:,:,1) = topo2colors(:,:,1) .* covered_ind;
+topo2colors(:,:,2) = topo2colors(:,:,2) .* covered_ind;
+topo2colors(:,:,3) = topo2colors(:,:,3) .* covered_ind;
 
 % --- plot topo ---
-htopo = surf(X, Y, topo2 + zoff, topo2colors);
+htopo = surf(X, Y, topo2 .* covered_ind + zoff, topo2colors);
 
 if (PlotGrid(level)==1)
     set(htopo,'FaceColor','interp','EdgeColor',[.5 .5 .5]);
@@ -84,56 +118,17 @@ else
     set(htopo,'FaceColor','interp','EdgeColor','none');
 end
 
-htopo.AlphaData = alpha0 * ones(size(topo2));
-htopo.AlphaDataMapping ='none';
-htopo.FaceAlpha = 'interp';
-htopo.EdgeAlpha = .2;
+% PlotType=15: no alpha
+try, set(htopo,'FaceAlpha',1.0); catch, end
+try, set(htopo,'AlphaData',[]); catch, end
+try, set(htopo,'EdgeAlpha',0.2); catch, end
 
 if (PlotGridEdges(level)==1)
-    l1=line(xedge,0*xedge+yedge(1),topo2(:,1)+1000,'Color','k','LineWidth',1);
-    l2=line(xedge,0*xedge+yedge(end),topo2(:,end)+1000,'Color','k','LineWidth',1);
-    l3=line(0*yedge+xedge(1),yedge,topo2(1,:)+1000,'Color','k','LineWidth',1);
-    l4=line(0*yedge+xedge(end),yedge,topo2(end,:)+1000,'Color','k','LineWidth',1);
+    line(xedge,0*xedge+yedge(1),topo2(:,1)+1000,'Color','k','LineWidth',1);
+    line(xedge,0*xedge+yedge(end),topo2(:,end)+1000,'Color','k','LineWidth',1);
+    line(0*yedge+xedge(1),yedge,topo2(1,:)+1000,'Color','k','LineWidth',1);
+    line(0*yedge+xedge(end),yedge,topo2(end,:)+1000,'Color','k','LineWidth',1);
 end
 
 hold on
-
 try, assignin('base','htopo',htopo); catch, end
-
-
-% ---------------- local helpers ----------------
-
-function I = hillshade_intensity(Z, az_deg, alt_deg)
-% Simple hillshade on a gridded surface using finite differences.
-% Returns intensity in [0,1].
-az  = deg2rad(az_deg);
-alt = deg2rad(alt_deg);
-
-% gradients (note: spacing ignored; if you want dx/dy correct, pass them in)
-[dZdx, dZdy] = gradient(Z);
-
-% slope/aspect style formulation:
-slope  = atan( sqrt(dZdx.^2 + dZdy.^2) );
-aspect = atan2(dZdy, -dZdx);
-
-I = sin(alt).*sin(slope) + cos(alt).*cos(slope).*cos(az - aspect);
-I = max(0, I);             % clamp
-I = I / max(I(:) + eps);   % normalize to 0..1
-end
-
-function C = dclaw_resolve_named_cmap(tcfg, subfield)
-% Resolve tcfg.(subfield).cmap_ref -> Nx3.
-C = parula(256);
-if ~isstruct(tcfg) || ~isfield(tcfg,subfield) || ~isstruct(tcfg.(subfield))
-    return
-end
-s = tcfg.(subfield);
-if isfield(s,'cmap_ref') && ~isempty(s.cmap_ref)
-    ref = char(string(s.cmap_ref));
-    try
-        f = str2func(ref);
-        C = f();
-    catch
-    end
-end
-end
