@@ -1,25 +1,28 @@
 function hcbar = apply_colorbar(plotcfg, hsurf)
 %APPLY_COLORBAR  PlotType=15 custom discrete colorbar for TRUECOLOR surfaces.
 %
-% Goals:
-%   - Discrete bar that matches your Nx4 [break R G B] colormap (no "continuous jet" surprises)
-%   - Ticks/labels reflect bins (default open-ended end bins)
-%   - Optional black separator lines between bins
-%   - Label placed OUTSIDE the tick labels and vertically centered (pixel-extent centering)
-%   - ALWAYS restores the map axes so gauges/overlays plot on the main axes
+% Works with PlotType=15 discrete semantics:
+%   - meta.breaks are INTERIOR bin edges (length n)
+%   - number of bins = n+1
+%   - dclaw_resolve_colormap returns C as (n+1)-by-4 [zrep R G B] (one row per BIN)
+%
+% This function:
+%   - Draws a discrete bar from C(:,2:4) directly (no mapzcolors/griddedInterpolant)
+%   - Labels bins from meta.breaks (open-ended end bins by default)
+%   - Optional separators between bins
+%   - Places label outside tick labels and pixel-centers it vertically
+%   - Restores map axes so gauges/overlays draw correctly
 
 hcbar = [];
 
 % ---- validate inputs ----
 if nargin < 1 || ~isstruct(plotcfg), return; end
 
-% The runtime schema may be materialized in setprob (plotcfg.field.colormap/colorbar),
-% but we also support the "active/presets" schema via dclaw_get_active_fieldcfg.
+% active field config
 fieldcfg = [];
 try
     fieldcfg = dclaw_get_active_fieldcfg(plotcfg);
 catch
-    % fallback: maybe setprob materialized plotcfg.field.colormap directly
     if isfield(plotcfg,'field') && isstruct(plotcfg.field)
         fieldcfg = plotcfg.field;
     else
@@ -44,21 +47,30 @@ end
 if isempty(ax) || ~ishghandle(ax), ax = gca; end
 fig = ancestor(ax,'figure');
 
-% ---- resolve discrete colormap table (Nx4 [break R G B]) ----
+% ---- resolve discrete colormap table ----
 fieldmeta = struct();
 try, fieldmeta = evalin('base','fieldmeta'); catch, end
 
 [C, is_discrete, meta] = dclaw_resolve_colormap(plotcfg, fieldmeta);
-
 if ~(is_discrete && ~isempty(C) && size(C,2)==4)
-    % Nothing to do for continuous; return quietly.
     return
 end
 
-breaks = C(:,1);
-n = numel(breaks);
-if n < 1, return; end
-nbins = n + 1;
+breaks = [];
+if isfield(meta,'breaks') && ~isempty(meta.breaks)
+    breaks = meta.breaks(:);
+end
+
+nbins = size(C,1);
+bin_rgb = C(:,2:4);
+
+% sanity: if breaks exist, expect nbins = numel(breaks)+1
+if ~isempty(breaks)
+    if nbins ~= numel(breaks)+1
+        warning('apply_colorbar: nbins=%d but breaks=%d (expected nbins=breaks+1). Labels may be inconsistent.', ...
+            nbins, numel(breaks));
+    end
+end
 
 % ---- remove any previous custom bar ----
 try
@@ -95,19 +107,9 @@ switch char(loc)
 end
 cbpos = [x0, axpos(2), wfrac, axpos(4)];
 
-% ---- compute bin representative values for mapzcolors discrete mapping ----
-zrep = zeros(nbins,1);
-zrep(1) = breaks(1) - 1;                % below first break
-for k = 2:n
-    zrep(k) = 0.5*(breaks(k-1) + breaks(k));
-end
-zrep(nbins) = breaks(end) + 1;          % above last break
-
-% mapzcolors returns Nx3 for vector z
-bin_rgb = mapzcolors(zrep, C, 1);       % nbins x 3
+% ---- draw bar from bin_rgb directly ----
 img = reshape(bin_rgb, [nbins, 1, 3]);  % nbins x 1 x 3
 
-% ---- create dedicated axes for the bar ----
 hcbar = axes('Parent',fig,'Position',cbpos,'Tag','DCLAW_PLOT15_COLORBAR_AX');
 set(hcbar,'Clipping','off','Box','on','Layer','top');
 image(hcbar, img);
@@ -126,12 +128,16 @@ if ~isempty(custom)
 end
 
 if isempty(labels)
-    fmt = '';
+    fmt = '%.3g';
     if isfield(meta,'tick_label_fmt') && ~isempty(meta.tick_label_fmt)
         fmt = meta.tick_label_fmt;
     end
-    if isempty(fmt), fmt = '%.3g'; end
-    labels = default_bin_labels_open(breaks, fmt);  % open-ended end bins
+    if isempty(breaks)
+        % fallback if no breaks provided
+        labels = arrayfun(@(k) sprintf('bin %d',k), 1:nbins, 'UniformOutput', false).';
+    else
+        labels = default_bin_labels_open(breaks, fmt);  % open-ended end bins
+    end
 end
 set(hcbar,'YTickLabel',labels);
 
@@ -169,12 +175,12 @@ if ~isempty(lab)
     if isempty(lfs), lfs = 14; end
     lfs = double(lfs);
 
-    gap_px = double(getfield_default(cbcfg,'label_gap_px',10));
+    % Increase this to move label farther from tick labels:
+    gap_px = double(getfield_default(cbcfg,'label_gap_px',16));
 
-    % Use pixels for robust extent/centering with rotation
     oldUnits = get(hcbar,'Units');
     set(hcbar,'Units','pixels');
-    cbpix = get(hcbar,'Position');   % [x y w h] pixels (figure coords)
+    cbpix = get(hcbar,'Position');   % [x y w h] pixels
     ti = get(hcbar,'TightInset');    % [L B R T] pixels
 
     if strcmp(side,'right')
@@ -186,7 +192,6 @@ if ~isempty(lab)
     end
     ypix = 0.5 * cbpix(4);
 
-    % delete previous label if present
     try, delete(findall(hcbar,'Tag','DCLAW_PLOT15_CBAR_LABEL')); catch, end
 
     ht = text('Parent',hcbar, ...
@@ -202,7 +207,7 @@ if ~isempty(lab)
         'Tag','DCLAW_PLOT15_CBAR_LABEL');
 
     drawnow;
-    ex = get(ht,'Extent'); % [x y w h] pixels in axes units
+    ex = get(ht,'Extent'); % [x y w h]
     y_center = ex(2) + 0.5*ex(4);
     dy = ypix - y_center;
     pos = get(ht,'Position');
@@ -212,7 +217,7 @@ if ~isempty(lab)
     set(hcbar,'Units',oldUnits);
 end
 
-% ---- IMPORTANT: restore map axes so gauges/overlays draw correctly ----
+% ---- restore map axes ----
 try
     set(fig,'CurrentAxes',ax);
     axes(ax);
@@ -221,8 +226,6 @@ end
 
 end
 
-% -------------------------------------------------------------------------
-% helpers
 % -------------------------------------------------------------------------
 function labels = default_bin_labels_open(breaks, fmt)
 dash = char(8211); % en dash
