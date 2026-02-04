@@ -48,6 +48,18 @@ function [C, is_discrete, meta] = dclaw_resolve_colormap(plotcfg, fieldmeta)
     if strlength(cmap_ref) == 0
         error('dclaw_resolve_colormap: colormap.cmap_ref is required.');
     end
+
+    % ---- FAST PATH CACHE ----
+    persistent last_key last_C last_is_discrete last_meta
+    key = sprintf('%s|%s|%s', char(cmap_ref), char(mode), mat2str(double(breaks(:).'), 16));
+
+    if ~isempty(last_key) && strcmp(key, last_key)
+        C = last_C;
+        is_discrete = last_is_discrete;
+        meta = last_meta;
+        return
+    end
+
     
     % -------------------------------------------------------------------------
     % Call cmap
@@ -96,6 +108,13 @@ function [C, is_discrete, meta] = dclaw_resolve_colormap(plotcfg, fieldmeta)
     % helpful for any legacy uses that still feed C into mapzcolors)
     C(:,1) = enforce_monotone(C(:,1));
     
+    % ---- update cache ----
+    last_key = key;
+    last_C = C;
+    last_is_discrete = is_discrete;
+    last_meta = meta;
+
+
     end
     
     % =========================================================================

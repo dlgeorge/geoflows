@@ -84,9 +84,11 @@ mask = covered_ind .* dry_ind;  % NaNs propagate
 
 Zplot = eta2 .* mask;
 
-eta2colors(:,:,1) = eta2colors(:,:,1) .* mask;
-eta2colors(:,:,2) = eta2colors(:,:,2) .* mask;
-eta2colors(:,:,3) = eta2colors(:,:,3) .* mask;
+bad = isnan(mask);   % mask is NaN on dry/covered
+if any(bad(:))
+    eta2colors(repmat(bad,[1 1 3])) = NaN;
+end
+
 
 % ----------------------------------------------------------------------
 % Plot (explicitly force opaque surface)
@@ -121,3 +123,5 @@ end
 
 % expose handle for afterframe colorbar parent
 try, assignin('base','hsurf',hsurf); catch, end
+
+
