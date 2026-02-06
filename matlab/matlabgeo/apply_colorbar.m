@@ -332,6 +332,24 @@ end
 
 % =========================================================================
 function apply_plot15_colorbar_label(hcbar, side, labcfg)
+%APPLY_PLOT15_COLORBAR_LABEL Draw PlotType=15 colorbar label with inside/outside control.
+%
+% Inputs:
+%   hcbar : handle to the colorbar axes we created
+%   side  : 'right' if bar is eastoutside, 'left' if bar is westoutside
+%   labcfg: struct from JSON (colorbar.label)
+%
+% Supported labcfg fields:
+%   mode        : "auto" (default) | "manual" | "off"
+%   text        : label text (required unless mode="off")
+%   font_size   : numeric (default 14)
+%   rotation    : numeric (default 90)
+%   interpreter : "none" (default) | "latex" | ...
+%   gap_px      : numeric (default 16) used for auto spacing
+%   side        : "outside" (default) | "inside" (auto mode only)
+%   units       : "pixels" (default) | "normalized" (manual mode only)
+%   position    : [x y] (manual mode only; in chosen units)
+
 if ~isstruct(labcfg)
     error('apply_colorbar: colorbar.label must be a struct.');
 end
@@ -348,18 +366,23 @@ if isempty(txt)
     return
 end
 
-lfs = double(getfield_default(labcfg,'font_size',14));
+% --- label appearance ---
+lfs   = double(getfield_default(labcfg,'font_size',14));
 gap_px = double(getfield_default(labcfg,'gap_px',16));
-rot = double(getfield_default(labcfg,'rotation',90));
+rot   = double(getfield_default(labcfg,'rotation',90));
 interp = char(string(getfield_default(labcfg,'interpreter','none')));
+
+% --- auto placement side relative to the bar: inside/outside ---
+label_side = lower(string(getfield_default(labcfg,'side','outside')));
 
 try, delete(findall(hcbar,'Tag','DCLAW_PLOT15_CBAR_LABEL')); catch, end
 
 oldUnits = get(hcbar,'Units');
 set(hcbar,'Units','pixels');
-cbpix = get(hcbar,'Position');
-ti = get(hcbar,'TightInset');
+cbpix = get(hcbar,'Position');   % [x y w h] pixels (within figure)
+ti    = get(hcbar,'TightInset'); % [L B R T] pixels
 
+% default alignment (may be overridden below)
 ha = 'left';
 if strcmp(side,'left'), ha = 'right'; end
 
@@ -369,6 +392,7 @@ if mode == "manual"
     if isempty(pos) || numel(pos) < 2
         error('apply_colorbar: label.mode="manual" requires label.position=[x y].');
     end
+
     if units == "normalized"
         xpix = double(pos(1)) * cbpix(3);
         ypix = double(pos(2)) * cbpix(4);
@@ -376,14 +400,32 @@ if mode == "manual"
         xpix = double(pos(1));
         ypix = double(pos(2));
     end
+
 else
+    is_outer = (label_side == "outside");
+
     if strcmp(side,'right')
-        xpix = cbpix(3) + ti(3) + gap_px;
-        ha = 'left';
+        if is_outer
+            % eastoutside bar, label outside (right of ticks)
+            xpix = cbpix(3) + ti(3) + gap_px;
+            ha = 'left';
+        else
+            % eastoutside bar, label inside (between map and bar)
+            xpix = -gap_px;
+            ha = 'right';
+        end
     else
-        xpix = -ti(1) - gap_px;
-        ha = 'right';
+        if is_outer
+            % westoutside bar, label outside (left of ticks)
+            xpix = -ti(1) - gap_px;
+            ha = 'right';
+        else
+            % westoutside bar, label inside (between map and bar)
+            xpix = cbpix(3) + gap_px;
+            ha = 'left';
+        end
     end
+
     ypix = 0.5 * cbpix(4);
 end
 
@@ -399,9 +441,10 @@ ht = text('Parent',hcbar, ...
     'Clipping','off', ...
     'Tag','DCLAW_PLOT15_CBAR_LABEL');
 
+% Pixel-center vertically (robust to font metrics)
 drawnow;
 try
-    ex = get(ht,'Extent');
+    ex = get(ht,'Extent'); % [x y w h]
     y_center = ex(2) + 0.5*ex(4);
     dy = ypix - y_center;
     p = get(ht,'Position');
@@ -412,6 +455,7 @@ end
 
 set(hcbar,'Units',oldUnits);
 end
+
 
 % =========================================================================
 function gap_frac = compute_gap_to_axes_frac(pl, fig_w)

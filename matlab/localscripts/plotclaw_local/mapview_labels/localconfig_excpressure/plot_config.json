@@ -65,6 +65,7 @@
 "field": {
   "active": "scaled_excess_pressure",
   "presets": {
+
     "depth": {
       "name": "mq",
       "mq": 1,
@@ -99,9 +100,7 @@
       "colorbar": {
             "show": true,
             "location": "eastoutside",
-
             "width_frac": 0.015,
-
             "placement": {
                 "mode": "auto",
                 "gap_to_axes_px": 10,
@@ -123,6 +122,7 @@
             "label": {
                 "mode": "auto",
                 "text": "scaled excess pressure (-)",
+                "side": "inside",
                 "font_size": 14,
                 "gap_px": 16,
                 "units": "pixels",
