@@ -1,13 +1,18 @@
 function hcbar = apply_colorbar(plotcfg, hsurf, ax_ref)
 %APPLY_COLORBAR  PlotType=15 custom discrete colorbar for TRUECOLOR surfaces.
 %
-% Recommended call (after mapview_cfg):
-%   ax = gca;
-%   hsurf = evalin('base','hsurf');
-%   apply_colorbar(plotcfg, hsurf, ax);
+% Supports:
+%   colorbar.location: eastoutside | westoutside | northoutside | southoutside
+%   colorbar.ticks.side: "outside" (for now)
+%   colorbar.label.side: "inside" | "outside"
+%
+% Auto layout uses rendered DATA plotbox (pixels) so bar matches map ink.
+% Uses a single placement gap concept:
+%   placement.gap_to_axes_px or placement.gap_to_axes_frac
+% applied along the direction from map->colorbar (x for E/W, y for N/S).
 
 hcbar = [];
-if nargin < 1 || ~isstruct(plotcfg), return; end
+if nargin < 1 || ~isstruct(plotcfg), return; end %#ok<NASGU>
 
 % ---- get active field config + colorbar config ----
 fieldcfg = [];
@@ -22,7 +27,6 @@ end
 cbcfg = fieldcfg.colorbar;
 if ~logical(getfield_default(cbcfg,'show',false)), return; end
 
-% ---- figure (define FIRST!) ----
 fig = gcf;
 
 % ---- choose reference axes robustly ----
@@ -72,23 +76,33 @@ figpos = get(fig,'Position');  % [x y w h]
 fig_w = figpos(3);
 fig_h = figpos(4);
 
-% ---- bar width ----
-wfrac = double(getfield_default(cbcfg,'width_frac',0.02));
+% ---- thickness of bar (short dimension) ----
+wfrac = double(getfield_default(cbcfg,'width_frac',0.02)); % thickness (short dimension)
 wfrac = max(0.006, min(0.25, wfrac));
 
-% ---- location / side ----
+% ---- location ----
 loc = lower(string(getfield_default(cbcfg,'location','eastoutside')));
-if contains(loc,"west")
-    side = 'left';
+is_east  = (loc == "eastoutside");
+is_west  = (loc == "westoutside");
+is_north = (loc == "northoutside");
+is_south = (loc == "southoutside");
+
+if ~(is_east || is_west || is_north || is_south)
+    error('apply_colorbar: unsupported location "%s".', loc);
+end
+
+if is_east || is_west
+    orient = "vertical";
 else
-    side = 'right';
+    orient = "horizontal";
 end
 
 % ---- placement config ----
 pl = getfield_default(cbcfg,'placement',struct());
 pl_mode = lower(string(getfield_default(pl,'mode','auto')));
 
-gap_to_axes_frac = compute_gap_to_axes_frac(pl, fig_w);
+% single conceptual gap between map and bar, expressed in both x/y normalized
+[gap_x, gap_y] = compute_gap_to_axes(pl, fig_w, fig_h);
 
 % ---- compute cb position ----
 if pl_mode == "manual"
@@ -106,46 +120,81 @@ if pl_mode == "manual"
 
 else
     % AUTO placement:
-    %  - X from the axes box (normalized)
-    %  - Y/H from the rendered DATA plotbox (pixels -> normalized)
+    %  - bar spans rendered DATA plotbox along the long dimension
+    %  - thickness given by width_frac
+    %  - reserve extra space if label.side == "inside"
 
     drawnow; % ensure xlim/ylim/aspect are settled
 
-    % X placement from axes box
-    ax.Units = 'normalized';
-    ap = ax.Position;
+    % rendered data plotbox in FIGURE pixels -> normalized figure units
+    pbpix = plotboxpos_pixels(ax);      % [x y w h] pixels
+    pb = [pbpix(1)/max(fig_w,1), pbpix(2)/max(fig_h,1), pbpix(3)/max(fig_w,1), pbpix(4)/max(fig_h,1)];
 
-    switch char(loc)
-        case 'westoutside'
-            x0 = ap(1) - gap_to_axes_frac - wfrac;
-        otherwise % eastoutside
-            x0 = ap(1) + ap(3) + gap_to_axes_frac;
+    % label reserve (only needed for label.side="inside")
+    labcfg = getfield_default(cbcfg,'label',struct());
+    reserve_x = 0;
+    reserve_y = 0;
+    if isstruct(labcfg) && lower(string(getfield_default(labcfg,'mode','auto'))) ~= "off"
+        if lower(string(getfield_default(labcfg,'side','outside'))) == "inside"
+            reserve_px = double(getfield_default(labcfg,'reserve_px',[]));
+            if isempty(reserve_px)
+                lfs = double(getfield_default(labcfg,'font_size',14));
+                gap = double(getfield_default(labcfg,'gap_px',16));
+                reserve_px = gap + 0.75*lfs + 8; % heuristic
+            end
+            reserve_x = reserve_px / max(fig_w,1);
+            reserve_y = reserve_px / max(fig_h,1);
+        end
     end
 
-    % Y/H from rendered plotbox in FIGURE pixels
-    pbpix = plotboxpos_pixels(ax);  % [x y w h] pixels (figure coords)
+    if orient == "vertical"
+        % long dimension matches data box height
+        y0 = pb(2);
+        h0 = pb(4);
+        w0 = wfrac;
 
-    % Convert to normalized figure units
-    oldFigUnits = fig.Units;
-    fig.Units = 'pixels';
-    figp = fig.Position; % [x y w h] pixels
+        if is_east
+            x0 = pb(1) + pb(3) + gap_x + reserve_x;
+        else % west
+            x0 = pb(1) - gap_x - w0 - reserve_x;
+        end
 
-    y0 = pbpix(2) / max(figp(4),1);
-    h0 = pbpix(4) / max(figp(4),1);
+        cbpos = [x0, y0, w0, h0];
 
-    fig.Units = oldFigUnits;
+    else
+        % horizontal: long dimension matches data box width
+        x0 = pb(1);
+        w0 = pb(3);
+        h0 = wfrac;
 
-    cbpos = [x0, y0, wfrac, h0];
+        if is_north
+            y0 = pb(2) + pb(4) + gap_y + reserve_y;
+        else % south
+            y0 = pb(2) - gap_y - h0 - reserve_y;
+        end
+
+        cbpos = [x0, y0, w0, h0];
+    end
 end
 
 % ---- draw discrete bar ----
-img = reshape(bin_rgb, [nbins, 1, 3]);  % nbins x 1 x 3
-
 hcbar = axes('Parent',fig,'Position',cbpos,'Tag','DCLAW_PLOT15_COLORBAR_AX');
 set(hcbar,'Clipping','off','Box','on','Layer','top');
-image(hcbar, img);
-set(hcbar,'YDir','normal','XTick',[]);
-set(hcbar,'YTick',1:nbins);
+
+if orient == "vertical"
+    % nbins x 1 image
+    img = reshape(bin_rgb, [nbins, 1, 3]);
+    image(hcbar, img);
+    set(hcbar,'YDir','normal','XTick',[]);
+    set(hcbar,'YTick',1:nbins);
+else
+    % 1 x nbins image
+    imgv = reshape(bin_rgb, [nbins, 1, 3]);     % nbins x 1 x 3
+    imgh = permute(imgv, [2 1 3]);              % 1 x nbins x 3
+    image(hcbar, imgh);
+    set(hcbar,'YDir','normal','YTick',[]);
+    set(hcbar,'XTick',1:nbins);
+end
 
 % ---- tick labels ----
 labels = [];
@@ -168,7 +217,12 @@ if isempty(labels)
         labels = default_bin_labels_open(breaks, fmt);
     end
 end
-set(hcbar,'YTickLabel',labels);
+
+if orient == "vertical"
+    set(hcbar,'YTickLabel',labels);
+else
+    set(hcbar,'XTickLabel',labels);
+end
 
 % ---- ticks styling ----
 tickcfg = getfield_default(cbcfg,'ticks',struct());
@@ -176,11 +230,21 @@ tick_side = lower(string(getfield_default(tickcfg,'side','outside')));
 if tick_side ~= "outside"
     error('apply_colorbar: ticks.side currently supports only "outside".');
 end
-if strcmp(side,'right')
-    set(hcbar,'YAxisLocation','right');
+
+if orient == "vertical"
+    if is_east
+        set(hcbar,'YAxisLocation','right');
+    else
+        set(hcbar,'YAxisLocation','left');
+    end
 else
-    set(hcbar,'YAxisLocation','left');
+    if is_north
+        set(hcbar,'XAxisLocation','top');
+    else
+        set(hcbar,'XAxisLocation','bottom');
+    end
 end
+
 tfs = getfield_default(tickcfg,'font_size',[]);
 if ~isempty(tfs)
     try, set(hcbar,'FontSize',double(tfs)); catch, end
@@ -192,14 +256,18 @@ if logical(getfield_default(sepcfg,'show',true))
     lw = double(getfield_default(sepcfg,'line_width',1.0));
     hold(hcbar,'on');
     for i = 1:nbins-1
-        line(hcbar, [0.5 1.5], [i+0.5 i+0.5], 'Color','k','LineWidth',lw);
+        if orient == "vertical"
+            line(hcbar, [0.5 1.5], [i+0.5 i+0.5], 'Color','k','LineWidth',lw);
+        else
+            line(hcbar, [i+0.5 i+0.5], [0.5 1.5], 'Color','k','LineWidth',lw);
+        end
     end
     hold(hcbar,'off');
 end
 
 % ---- label ----
 labcfg = getfield_default(cbcfg,'label',struct());
-apply_plot15_colorbar_label(hcbar, side, labcfg);
+apply_plot15_colorbar_label(hcbar, loc, orient, labcfg);
 
 % ---- restore map axes ----
 try
@@ -232,18 +300,16 @@ end
 
 sx = dx / dar(1);
 sy = dy / dar(2);
-desired = sx / sy;           % desired width/height in display units
+desired = sx / sy;           % desired width/height
 
 avail = axp(3) / axp(4);
 
 pb = axp;
 if avail > desired
-    % axes too wide -> width limited by height
     newW = axp(4) * desired;
     pb(1) = axp(1) + 0.5*(axp(3)-newW);
     pb(3) = newW;
 else
-    % axes too tall -> height limited by width
     newH = axp(3) / desired;
     pb(2) = axp(2) + 0.5*(axp(4)-newH);
     pb(4) = newH;
@@ -255,7 +321,6 @@ end
 
 % =========================================================================
 function ax = pick_main_axes(fig, plotcfg)
-% Choose axes that best match plotcfg.extent (ignores PlotType15 colorbar axes).
 ax = [];
 
 ex = getfield_default(plotcfg,'extent',struct());
@@ -331,24 +396,55 @@ ax = best;
 end
 
 % =========================================================================
-function apply_plot15_colorbar_label(hcbar, side, labcfg)
-%APPLY_PLOT15_COLORBAR_LABEL Draw PlotType=15 colorbar label with inside/outside control.
+function [gap_x, gap_y] = compute_gap_to_axes(pl, fig_w, fig_h)
+% Single conceptual gap between map and colorbar.
+% If gap_to_axes_px is provided, apply it in pixels and convert to x/y normalized.
+% Else if gap_to_axes_frac is provided, use it directly for both x/y.
+% Else default 0.006.
+
+if ~isstruct(pl), pl = struct(); end
+
+gpx = getfield_default(pl,'gap_to_axes_px',[]);
+if ~isempty(gpx)
+    gpx = double(gpx);
+    gap_x = gpx / max(fig_w,1);
+    gap_y = gpx / max(fig_h,1);
+else
+    gf = getfield_default(pl,'gap_to_axes_frac',[]);
+    if ~isempty(gf)
+        gf = double(gf);
+    else
+        gf = 0.006;
+    end
+    gap_x = gf;
+    gap_y = gf;
+end
+
+gap_x = max(0, gap_x);
+gap_y = max(0, gap_y);
+end
+
+% =========================================================================
+function labels = default_bin_labels_open(breaks, fmt)
+dash = char(8211); % en dash
+n = numel(breaks);
+nbins = n + 1;
+labels = cell(nbins,1);
+labels{1} = ['< ', sprintf(fmt, breaks(1))];
+for k = 2:n
+    labels{k} = [sprintf(fmt, breaks(k-1)), dash, sprintf(fmt, breaks(k))];
+end
+labels{nbins} = ['> ', sprintf(fmt, breaks(n))];
+end
+
+%===============================================================================
+function apply_plot15_colorbar_label(hcbar, loc, orient, labcfg)
+%APPLY_PLOT15_COLORBAR_LABEL Label for PlotType=15 colorbar.
 %
-% Inputs:
-%   hcbar : handle to the colorbar axes we created
-%   side  : 'right' if bar is eastoutside, 'left' if bar is westoutside
-%   labcfg: struct from JSON (colorbar.label)
-%
-% Supported labcfg fields:
-%   mode        : "auto" (default) | "manual" | "off"
-%   text        : label text (required unless mode="off")
-%   font_size   : numeric (default 14)
-%   rotation    : numeric (default 90)
-%   interpreter : "none" (default) | "latex" | ...
-%   gap_px      : numeric (default 16) used for auto spacing
-%   side        : "outside" (default) | "inside" (auto mode only)
-%   units       : "pixels" (default) | "normalized" (manual mode only)
-%   position    : [x y] (manual mode only; in chosen units)
+% labcfg fields:
+%   mode: "auto" | "manual" | "off"
+%   text, font_size, rotation, interpreter, gap_px
+%   side: "outside" | "inside"   (auto mode)
 
 if ~isstruct(labcfg)
     error('apply_colorbar: colorbar.label must be a struct.');
@@ -366,25 +462,23 @@ if isempty(txt)
     return
 end
 
-% --- label appearance ---
 lfs   = double(getfield_default(labcfg,'font_size',14));
 gap_px = double(getfield_default(labcfg,'gap_px',16));
-rot   = double(getfield_default(labcfg,'rotation',90));
+rot   = double(getfield_default(labcfg,'rotation',[]));
 interp = char(string(getfield_default(labcfg,'interpreter','none')));
-
-% --- auto placement side relative to the bar: inside/outside ---
 label_side = lower(string(getfield_default(labcfg,'side','outside')));
+
+% default rotation: vertical bars rotate 90, horizontal 0
+if isempty(rot)
+    if orient == "vertical", rot = 90; else, rot = 0; end
+end
 
 try, delete(findall(hcbar,'Tag','DCLAW_PLOT15_CBAR_LABEL')); catch, end
 
 oldUnits = get(hcbar,'Units');
 set(hcbar,'Units','pixels');
-cbpix = get(hcbar,'Position');   % [x y w h] pixels (within figure)
+cbpix = get(hcbar,'Position');   % [x y w h] pixels
 ti    = get(hcbar,'TightInset'); % [L B R T] pixels
-
-% default alignment (may be overridden below)
-ha = 'left';
-if strcmp(side,'left'), ha = 'right'; end
 
 if mode == "manual"
     units = lower(string(getfield_default(labcfg,'units','pixels')));
@@ -392,7 +486,6 @@ if mode == "manual"
     if isempty(pos) || numel(pos) < 2
         error('apply_colorbar: label.mode="manual" requires label.position=[x y].');
     end
-
     if units == "normalized"
         xpix = double(pos(1)) * cbpix(3);
         ypix = double(pos(2)) * cbpix(4);
@@ -400,96 +493,67 @@ if mode == "manual"
         xpix = double(pos(1));
         ypix = double(pos(2));
     end
+    ha = 'center';
+    va = 'middle';
 
 else
     is_outer = (label_side == "outside");
+    xpix = 0; ypix = 0; ha = 'center'; va = 'middle';
 
-    if strcmp(side,'right')
-        if is_outer
-            % eastoutside bar, label outside (right of ticks)
-            xpix = cbpix(3) + ti(3) + gap_px;
-            ha = 'left';
-        else
-            % eastoutside bar, label inside (between map and bar)
-            xpix = -gap_px;
-            ha = 'right';
+    if orient == "vertical"
+        is_east = (loc == "eastoutside");
+
+        if is_east
+            if is_outer
+                xpix = cbpix(3) + ti(3) + gap_px;  ha = 'left';
+            else
+                xpix = -gap_px;                   ha = 'right';
+            end
+        else % west
+            if is_outer
+                xpix = -ti(1) - gap_px;           ha = 'right';
+            else
+                xpix = cbpix(3) + gap_px;         ha = 'left';
+            end
         end
+        ypix = 0.5 * cbpix(4);
+
     else
-        if is_outer
-            % westoutside bar, label outside (left of ticks)
-            xpix = -ti(1) - gap_px;
-            ha = 'right';
-        else
-            % westoutside bar, label inside (between map and bar)
-            xpix = cbpix(3) + gap_px;
-            ha = 'left';
-        end
-    end
+        is_north = (loc == "northoutside");
 
-    ypix = 0.5 * cbpix(4);
+        if is_north
+            if is_outer
+                ypix = cbpix(4) + ti(4) + gap_px;  va = 'bottom';
+            else
+                ypix = -gap_px;                    va = 'top';
+            end
+        else % south
+            if is_outer
+                ypix = -ti(2) - gap_px;            va = 'top';
+            else
+                ypix = cbpix(4) + gap_px;          va = 'bottom';
+            end
+        end
+        xpix = 0.5 * cbpix(3);
+    end
 end
 
-ht = text('Parent',hcbar, ...
+text('Parent',hcbar, ...
     'Units','pixels', ...
     'Position',[xpix, ypix, 0], ...
     'String',txt, ...
     'Rotation',rot, ...
     'HorizontalAlignment',ha, ...
-    'VerticalAlignment','middle', ...
+    'VerticalAlignment',va, ...
     'FontSize',lfs, ...
     'Interpreter',interp, ...
     'Clipping','off', ...
     'Tag','DCLAW_PLOT15_CBAR_LABEL');
 
-% Pixel-center vertically (robust to font metrics)
-drawnow;
-try
-    ex = get(ht,'Extent'); % [x y w h]
-    y_center = ex(2) + 0.5*ex(4);
-    dy = ypix - y_center;
-    p = get(ht,'Position');
-    p(2) = p(2) + dy;
-    set(ht,'Position',p);
-catch
-end
-
 set(hcbar,'Units',oldUnits);
 end
 
-
 % =========================================================================
-function gap_frac = compute_gap_to_axes_frac(pl, fig_w)
-if ~isstruct(pl)
-    error('apply_colorbar: colorbar.placement must be a struct.');
-end
-
-gpx = getfield_default(pl,'gap_to_axes_px',[]);
-if ~isempty(gpx)
-    gap_frac = double(gpx) / max(fig_w,1);
-else
-    gf = getfield_default(pl,'gap_to_axes_frac',[]);
-    if ~isempty(gf)
-        gap_frac = double(gf);
-    else
-        gap_frac = 0.006;
-    end
-end
-gap_frac = max(0, gap_frac);
-end
-
-% =========================================================================
-function labels = default_bin_labels_open(breaks, fmt)
-dash = char(8211); % en dash
-n = numel(breaks);
-nbins = n + 1;
-labels = cell(nbins,1);
-labels{1} = ['< ', sprintf(fmt, breaks(1))];
-for k = 2:n
-    labels{k} = [sprintf(fmt, breaks(k-1)), dash, sprintf(fmt, breaks(k))];
-end
-labels{nbins} = ['> ', sprintf(fmt, breaks(n))];
-end
-
 function v = getfield_default(s, name, dflt)
 if isstruct(s) && isfield(s,name) && ~isempty(s.(name))
     v = s.(name);

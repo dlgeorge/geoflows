@@ -122,7 +122,7 @@
             "label": {
                 "mode": "auto",
                 "text": "scaled excess pressure (-)",
-                "side": "inside",
+                "side": "outside",
                 "font_size": 14,
                 "gap_px": 16,
                 "units": "pixels",
