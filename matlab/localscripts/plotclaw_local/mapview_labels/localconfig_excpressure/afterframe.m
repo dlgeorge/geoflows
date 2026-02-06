@@ -16,7 +16,7 @@ apply_lighting_cfg(plotcfg);
 
 hsurf = evalin('base','hsurf');
 ax = gca; % gca after mapview_cfg(plotcfg) should be the map axes
-apply_colorbar(plotcfg, hsurf, ax);
+apply_colorbar(plotcfg, hsurf);
 
 
 axes(hsurf.Parent);
