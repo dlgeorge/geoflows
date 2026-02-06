@@ -1,0 +1,190 @@
+
+
+{
+  "crs": "EPSG:3740",
+  "extent": { "xmin": 528000, "ymin": 5390000, "xmax": 595000, "ymax": 5437990 },
+
+  "figure": {
+    "height_px": 1200,
+    "width_px": 1800,
+    "position_px": [50, 50],
+    "autosize_width": true,
+    "colorbar_allow_px": 170
+  },
+
+  "params": {
+    "rho_f": 1000.0,
+    "rho_s": 2700.0,
+    "g": 9.81,
+    "eps_h": 0.01
+  },
+
+  "frames_dir": {
+    "prefix": "frames",
+    "sep": "__",
+
+    "include_parent": true,
+    "include_parent2": true,
+    "include_localcfg": true,
+    "include_date": true,
+
+    "override_parent": null,
+    "override_parent2": null,
+    "override_localcfg": null,
+    "override_date": null,
+
+    "custom_parts": []
+  },
+
+  "view": { "topdown": true },
+
+  "axes": {
+    "show_axes": true,
+    "show_ticks": true,
+    "show_labels": false,
+    "xlabel": "x",
+    "ylabel": "y",
+    "box": false
+  },
+
+"topo": {
+  "show": true,
+  "mode": "colormap",
+  "z_offset": 0.0,
+  "colormap": {"mode": "constant_gray","gray": 0.78,"range": [0, 10000]},
+  "colorbar": { "show": false }
+},
+
+"lighting": {
+  "enabled": true,
+  "camlight": { "position": "left" },
+  "lighting": "gouraud",
+  "material": "dull"
+},
+
+"field": {
+  "active": "scaled_excess_pressure",
+  "presets": {
+    "depth": {
+      "name": "mq",
+      "mq": 1,
+      "colormap": {
+        "mode": "discrete",
+        "cmap_ref": "cmaps.depth_bins_v1",
+        "breaks": [0.01, 0.1, 0.5, 1, 2, 5, 10],
+        "tick_label_fmt": "%.2g"
+      },
+      "colorbar": {
+        "show": true,
+        "location": "eastoutside",
+        "tick_side": "outside",
+        "label_side": "outside",
+        "label": "depth (m)",
+        "font_size": 18,
+        "width_frac": 0.03,
+        "separators": true,
+        "separator_line_width": 1.0,
+        "label_pad_frac": 1.2
+      }
+    },
+
+    "scaled_excess_pressure": {
+      "name": "scaled_excess_pressure",
+      "colormap": {
+        "mode": "discrete",
+        "cmap_ref": "cmaps.scaled_excess_pressure_bins_v1",
+        "breaks": [-0.75, -0.5, -0.25, 0.25, 0.5, 0.75],
+        "tick_label_fmt": "%.2g"
+      },
+      "colorbar": {
+            "show": true,
+            "location": "eastoutside",
+
+            "width_frac": 0.015,
+
+            "placement": {
+                "mode": "auto",
+                "gap_to_axes_px": 10,
+                "gap_to_axes_frac": null,
+                "units": "normalized",
+                "position": null
+                },
+
+            "ticks": {
+                "side": "outside",
+                "font_size": 14
+                },
+
+            "separators": {
+                "show": true,
+                "line_width": 1.0
+                },
+
+            "label": {
+                "mode": "auto",
+                "text": "scaled excess pressure (-)",
+                "font_size": 14,
+                "gap_px": 16,
+                "units": "pixels",
+                "position": null,
+                "rotation": 90,
+                "interpreter": "none"
+                }
+            }
+    }
+  }
+},
+
+
+  "gauges": {
+    "show": true,
+    "source": "file",
+    "file": "setgauges_17.data",
+    "z": 39000,
+    "default_label_offset": [500, 500],
+    "marker_inner": { "marker": ".", "size": 18, "color": "w" },
+    "marker_outer": { "marker": "o", "size": 8, "color": "k", "line_width": 1 },
+    "label": { "font_size": 15, "color": "k", "background": "none", "margin": 2 },
+    "items": []
+  },
+
+  "scalebar": {
+    "show": true,
+    "length_m": 5000,
+    "text": "5 km",
+    "line_width": 4,
+    "font_size": 24,
+    "x_offset_m": 500,
+    "y_offset_m": 500,
+    "text_dx_m": 400,
+    "text_dy_m": 300
+  },
+
+  "textblocks": {
+    "time": {
+      "show": true,
+      "font_size": 24,
+      "color": "k",
+      "anchor": "upper_right",
+      "x_offset_frac": 0.20,
+      "y_offset_frac": 0.06,
+      "show_hms_caption": false
+    },
+
+    "params": {
+      "show": true,
+      "font_size": 24,
+      "color": "k",
+      "interpreter": "latex",
+      "anchor": "upper_right",
+      "x_offset_frac": 0.20,
+      "y_offset_frac": 0.16,
+      "lines": [
+        "$ V \\approx 260  \\mathrm{M m^3}$",
+        "$ k_0 = 10^{-12}$",
+        "cell size = 10 m",
+        "sim-2025-09-12"
+      ]
+    }
+  }
+}

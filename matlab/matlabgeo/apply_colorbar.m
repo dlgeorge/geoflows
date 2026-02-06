@@ -1,4 +1,4 @@
-function hcbar = apply_colorbar(plotcfg, hsurf)
+function hcbar = apply_colorbar(plotcfg, hsurf, ax_ref)
 %APPLY_COLORBAR  PlotType=15 custom discrete colorbar for TRUECOLOR surfaces.
 %
 % PlotType=15 discrete semantics:
@@ -10,17 +10,23 @@ function hcbar = apply_colorbar(plotcfg, hsurf)
 %   - Draws a discrete bar from C(:,2:4) directly
 %   - Labels bins from meta.breaks (open-ended end bins by default)
 %   - Optional separators between bins
-%   - Supports:
-%       * colorbar placement: auto/manual with gap_to_axes
-%       * label placement: auto/manual/off with label gap + font size
-%   - Restores map axes so overlays draw correctly
+%   - Placement:
+%       * auto/manual placement in cfg.colorbar.placement
+%       * auto height matches the rendered DATA box (using plotcfg.extent aspect)
+%   - Label:
+%       * auto/manual/off in cfg.colorbar.label
+%   - Restores reference axes so overlays draw correctly
+%
+% Usage from afterframe (recommended):
+%   ax = gca;  % after mapview_cfg(plotcfg)
+%   hcbar = apply_colorbar(plotcfg, hsurf, ax);
 
 hcbar = [];
 
 % ---- validate inputs ----
 if nargin < 1 || ~isstruct(plotcfg), return; end
 
-% active field config (must provide fieldcfg.colorbar for PlotType=15 system)
+% active field config must provide colorbar struct for PlotType 15 system
 fieldcfg = [];
 try
     fieldcfg = dclaw_get_active_fieldcfg(plotcfg);
@@ -33,13 +39,20 @@ end
 cbcfg = fieldcfg.colorbar;
 if ~logical(getfield_default(cbcfg,'show',false)), return; end
 
-% ---- determine map axes + figure ----
+% ---- determine REFERENCE axes (do NOT trust hsurf.Parent with AMR) ----
 ax = [];
-try
-    if nargin >= 2 && ~isempty(hsurf) && isprop(hsurf,'Parent')
-        ax = hsurf.Parent;
+if nargin >= 3 && ~isempty(ax_ref) && ishghandle(ax_ref)
+    ax = ax_ref;
+else
+    try, ax = gca; catch, ax = []; end
+    if isempty(ax) || ~ishghandle(ax)
+        try
+            if nargin >= 2 && ~isempty(hsurf) && isprop(hsurf,'Parent')
+                ax = hsurf.Parent;
+            end
+        catch
+        end
     end
-catch
 end
 if isempty(ax) || ~ishghandle(ax), ax = gca; end
 fig = ancestor(ax,'figure');
@@ -61,7 +74,6 @@ end
 nbins = size(C,1);
 bin_rgb = C(:,2:4);
 
-% sanity: if breaks exist, expect nbins = numel(breaks)+1
 if ~isempty(breaks) && nbins ~= numel(breaks)+1
     warning('apply_colorbar: nbins=%d but breaks=%d (expected nbins=breaks+1). Labels may be inconsistent.', ...
         nbins, numel(breaks));
@@ -80,12 +92,13 @@ figpos = get(fig,'Position');  % [x y w h]
 fig_w = figpos(3);
 fig_h = figpos(4);
 
-% ---- geometry: width + placement ----
+% ---- geometry: bar width ----
 wfrac = double(getfield_default(cbcfg,'width_frac',0.02));
 wfrac = max(0.006, min(0.25, wfrac));
 
+% Ensure axes position is valid
 ax.Units = 'normalized';
-axpos = get(ax,'Position'); % normalized
+axpos = ax.Position;
 
 loc = lower(string(getfield_default(cbcfg,'location','eastoutside')));
 if contains(loc,"west")
@@ -94,11 +107,16 @@ else
     side = 'right';
 end
 
+% ---- placement config ----
 pl = getfield_default(cbcfg,'placement',struct());
 pl_mode = lower(string(getfield_default(pl,'mode','auto')));
 
 gap_to_axes_frac = compute_gap_to_axes_frac(pl, fig_w);
 
+% ---- compute vertical alignment to DATA box ----
+pb = plotboxpos_extent(ax, plotcfg); % [x y w h] in figure-normalized units
+
+% ---- compute cb position ----
 cbpos = [];
 if pl_mode == "manual"
     pos = getfield_default(pl,'position',[]);
@@ -109,35 +127,31 @@ if pl_mode == "manual"
     pos = double(pos(:)).';
 
     if units == "pixels"
-        % Convert figure-pixel coords -> normalized
         cbpos = [pos(1)/max(fig_w,1), pos(2)/max(fig_h,1), pos(3)/max(fig_w,1), pos(4)/max(fig_h,1)];
     else
         cbpos = pos;
     end
+
 else
     switch char(loc)
         case 'westoutside'
-            x0 = axpos(1) - gap_to_axes_frac - wfrac;
+            x0 = pb(1) - gap_to_axes_frac - wfrac;
         otherwise % eastoutside default
-            x0 = axpos(1) + axpos(3) + gap_to_axes_frac;
+            x0 = pb(1) + pb(3) + gap_to_axes_frac;
     end
-    pb = plotboxpos(ax, plotcfg);
     cbpos = [x0, pb(2), wfrac, pb(4)];
-
-
 end
 
-% ---- draw bar from bin_rgb directly ----
+% ---- draw discrete bar from bin_rgb ----
 img = reshape(bin_rgb, [nbins, 1, 3]);  % nbins x 1 x 3
 
 hcbar = axes('Parent',fig,'Position',cbpos,'Tag','DCLAW_PLOT15_COLORBAR_AX');
 set(hcbar,'Clipping','off','Box','on','Layer','top');
 image(hcbar, img);
 set(hcbar,'YDir','normal','XTick',[]);
-
-% ---- ticks + tick labels ----
 set(hcbar,'YTick',1:nbins);
 
+% ---- tick labels ----
 labels = [];
 custom = getfield_default(cbcfg,'ticklabels',[]);
 if ~isempty(custom)
@@ -160,7 +174,7 @@ if isempty(labels)
 end
 set(hcbar,'YTickLabel',labels);
 
-% tick styling
+% ---- ticks styling ----
 tickcfg = getfield_default(cbcfg,'ticks',struct());
 tick_side = lower(string(getfield_default(tickcfg,'side','outside')));
 if tick_side ~= "outside"
@@ -190,9 +204,10 @@ if logical(getfield_default(sepcfg,'show',true))
 end
 
 % ---- label ----
-apply_plot15_colorbar_label(hcbar, side, getfield_default(cbcfg,'label',struct()));
+labcfg = getfield_default(cbcfg,'label',struct());
+apply_plot15_colorbar_label(hcbar, side, labcfg);
 
-% ---- restore map axes ----
+% ---- restore reference axes ----
 try
     set(fig,'CurrentAxes',ax);
     axes(ax);
@@ -202,8 +217,63 @@ end
 end
 
 % =========================================================================
-function apply_plot15_colorbar_label(hcbar, side, labcfg)
+function pb = plotboxpos_extent(ax, plotcfg)
+%PLOTBOXPOS_EXTENT Data box in figure-normalized units, using plotcfg.extent aspect.
+%
+% Uses ax.InnerPosition to remove axis labels, then letterboxes to the
+% desired aspect ratio from plotcfg.extent.
 
+if nargin < 1 || isempty(ax), ax = gca; end
+if nargin < 2, plotcfg = struct(); end
+fig = ancestor(ax,'figure');
+
+drawnow;
+
+% Save units
+oldFigUnits = fig.Units;
+oldAxUnits  = ax.Units;
+
+fig.Units = 'normalized';
+ax.Units  = 'normalized';
+
+ip = ax.InnerPosition; % [x y w h] in figure-normalized units
+
+% Desired aspect from extent (fallback to xlim/ylim)
+ex = getfield_default(plotcfg,'extent',struct());
+if isstruct(ex) && all(isfield(ex,{'xmin','xmax','ymin','ymax'}))
+    dx = double(ex.xmax - ex.xmin);
+    dy = double(ex.ymax - ex.ymin);
+else
+    xl = xlim(ax); yl = ylim(ax);
+    dx = abs(xl(2) - xl(1));
+    dy = abs(yl(2) - yl(1));
+end
+
+dx = max(abs(dx), eps);
+dy = max(abs(dy), eps);
+
+desired = dx / dy;      % desired width/height
+avail = ip(3) / ip(4);
+
+pb = ip;
+if avail > desired
+    newW = ip(4) * desired;
+    pb(1) = ip(1) + 0.5 * (ip(3) - newW);
+    pb(3) = newW;
+else
+    newH = ip(3) / desired;
+    pb(2) = ip(2) + 0.5 * (ip(4) - newH);
+    pb(4) = newH;
+end
+
+% Restore
+ax.Units  = oldAxUnits;
+fig.Units = oldFigUnits;
+
+end
+
+% =========================================================================
+function apply_plot15_colorbar_label(hcbar, side, labcfg)
 if ~isstruct(labcfg)
     error('apply_colorbar: colorbar.label must be a struct.');
 end
@@ -216,15 +286,12 @@ end
 
 txt = char(string(getfield_default(labcfg,'text','')));
 if isempty(txt)
-    % If label is enabled but empty, treat as off
     try, delete(findall(hcbar,'Tag','DCLAW_PLOT15_CBAR_LABEL')); catch, end
     return
 end
 
-lfs = getfield_default(labcfg,'font_size',14);
-lfs = double(lfs);
-
-gap_px = double(getfield_default(labcfg,'gap_px',16)); % auto mode only
+lfs = double(getfield_default(labcfg,'font_size',14));
+gap_px = double(getfield_default(labcfg,'gap_px',16)); % auto only
 rot = double(getfield_default(labcfg,'rotation',90));
 interp = char(string(getfield_default(labcfg,'interpreter','none')));
 
@@ -235,7 +302,6 @@ set(hcbar,'Units','pixels');
 cbpix = get(hcbar,'Position');   % [x y w h] pixels
 ti = get(hcbar,'TightInset');    % [L B R T] pixels
 
-% default horizontal alignment from side
 ha = 'left';
 if strcmp(side,'left'), ha = 'right'; end
 
@@ -254,7 +320,6 @@ if mode == "manual"
         ypix = double(pos(2));
     end
 else
-    % auto: outside tick labels + vertically centered
     if strcmp(side,'right')
         xpix = cbpix(3) + ti(3) + gap_px;
         ha = 'left';
@@ -277,7 +342,6 @@ ht = text('Parent',hcbar, ...
     'Clipping','off', ...
     'Tag','DCLAW_PLOT15_CBAR_LABEL');
 
-% Pixel-center text vertically (works for both auto and manual)
 drawnow;
 try
     ex = get(ht,'Extent'); % [x y w h]
@@ -295,8 +359,6 @@ end
 
 % =========================================================================
 function gap_frac = compute_gap_to_axes_frac(pl, fig_w)
-gap_frac = [];
-
 if ~isstruct(pl)
     error('apply_colorbar: colorbar.placement must be a struct.');
 end
@@ -308,11 +370,9 @@ else
     gf = getfield_default(pl,'gap_to_axes_frac',[]);
     if ~isempty(gf)
         gap_frac = double(gf);
+    else
+        gap_frac = 0.006; % default
     end
-end
-
-if isempty(gap_frac)
-    gap_frac = 0.006; % default
 end
 
 gap_frac = max(0, gap_frac);
@@ -338,66 +398,3 @@ else
     v = dflt;
 end
 end
-
-% =========================================================================
-function pb = plotboxpos(ax, plotcfg)
-%PLOTBOXPOS Rendered data box (excluding axis labels) in FIGURE-normalized units.
-% Uses plotcfg.extent to get a stable aspect ratio (robust w/ many AMR patches).
-
-if nargin < 1 || isempty(ax), ax = gca; end
-if nargin < 2, plotcfg = struct(); end
-
-fig = ancestor(ax,'figure');
-
-% Make sure axes layout is up-to-date before reading InnerPosition
-drawnow;
-
-% Save units
-oldFigUnits = fig.Units;
-oldAxUnits  = ax.Units;
-
-fig.Units = 'normalized';
-ax.Units  = 'normalized';
-
-% InnerPosition excludes tick labels / axis labels
-ip = ax.InnerPosition;   % [x y w h] in figure-normalized units
-
-% --- desired aspect from JSON extent (preferred) ---
-ex = getfield_default(plotcfg,'extent',struct());
-if isstruct(ex) && all(isfield(ex,{'xmin','xmax','ymin','ymax'}))
-    dx = double(ex.xmax - ex.xmin);
-    dy = double(ex.ymax - ex.ymin);
-else
-    % fallback: axes limits (if extent missing)
-    xl = xlim(ax); yl = ylim(ax);
-    dx = abs(xl(2) - xl(1));
-    dy = abs(yl(2) - yl(1));
-end
-
-dx = max(abs(dx), eps);
-dy = max(abs(dy), eps);
-desired = dx / dy;        % desired width/height for data box
-
-avail = ip(3) / ip(4);
-
-pb = ip;
-if avail > desired
-    % too wide -> width limited by height
-    newW = ip(4) * desired;
-    pb(1) = ip(1) + 0.5 * (ip(3) - newW);
-    pb(3) = newW;
-else
-    % too tall -> height limited by width
-    newH = ip(3) / desired;
-    pb(2) = ip(2) + 0.5 * (ip(4) - newH);
-    pb(4) = newH;
-end
-
-% Restore units
-ax.Units  = oldAxUnits;
-fig.Units = oldFigUnits;
-
-end
-
-
-
