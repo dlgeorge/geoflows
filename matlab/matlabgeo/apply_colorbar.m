@@ -30,7 +30,6 @@ ax = [];
 if nargin >= 3 && ~isempty(ax_ref) && ishghandle(ax_ref)
     ax = ax_ref;
 else
-    % fall back to extent-matching
     ax = pick_main_axes(fig, plotcfg);
     if isempty(ax) || ~ishghandle(ax)
         try, ax = gca; catch, ax = []; end
@@ -91,10 +90,6 @@ pl_mode = lower(string(getfield_default(pl,'mode','auto')));
 
 gap_to_axes_frac = compute_gap_to_axes_frac(pl, fig_w);
 
-% ---- vertical alignment: use data box computed from extent aspect ----
-%pb = plotboxpos_extent(ax, plotcfg); % [x y w h] figure-normalized
-ap = get(ax,'Position');  % normalized
-
 % ---- compute cb position ----
 if pl_mode == "manual"
     pos = getfield_default(pl,'position',[]);
@@ -108,10 +103,17 @@ if pl_mode == "manual"
     else
         cbpos = pos;
     end
+
 else
-    % auto placement: anchor to the map axes box (NOT extent-fit)
+    % AUTO placement:
+    %  - X from the axes box (normalized)
+    %  - Y/H from the rendered DATA plotbox (pixels -> normalized)
+
+    drawnow; % ensure xlim/ylim/aspect are settled
+
+    % X placement from axes box
     ax.Units = 'normalized';
-    ap = ax.Position;  % [x y w h]
+    ap = ax.Position;
 
     switch char(loc)
         case 'westoutside'
@@ -120,7 +122,20 @@ else
             x0 = ap(1) + ap(3) + gap_to_axes_frac;
     end
 
-    cbpos = [x0, ap(2), wfrac, ap(4)];
+    % Y/H from rendered plotbox in FIGURE pixels
+    pbpix = plotboxpos_pixels(ax);  % [x y w h] pixels (figure coords)
+
+    % Convert to normalized figure units
+    oldFigUnits = fig.Units;
+    fig.Units = 'pixels';
+    figp = fig.Position; % [x y w h] pixels
+
+    y0 = pbpix(2) / max(figp(4),1);
+    h0 = pbpix(4) / max(figp(4),1);
+
+    fig.Units = oldFigUnits;
+
+    cbpos = [x0, y0, wfrac, h0];
 end
 
 % ---- draw discrete bar ----
@@ -195,52 +210,47 @@ end
 
 end
 
-% =========================================================================
-function pb = plotboxpos_extent(ax, plotcfg)
-% Data box in figure-normalized units using plotcfg.extent aspect ratio.
+%==========================================================================
+function pb = plotboxpos_pixels(ax)
+% Returns plot box position in FIGURE pixels: [x y w h]
 fig = ancestor(ax,'figure');
-
-drawnow;
 
 oldFigUnits = fig.Units;
 oldAxUnits  = ax.Units;
+fig.Units = 'pixels';
+ax.Units  = 'pixels';
 
-fig.Units = 'normalized';
-ax.Units  = 'normalized';
+axp = ax.Position;           % axes rectangle in pixels
+xl = xlim(ax); yl = ylim(ax);
+dx = abs(xl(2)-xl(1)); dy = abs(yl(2)-yl(1));
+dx = max(dx, eps); dy = max(dy, eps);
 
-ip = ax.InnerPosition; % [x y w h] excluding labels
-
-ex = getfield_default(plotcfg,'extent',struct());
-if ~(isstruct(ex) && all(isfield(ex,{'xmin','xmax','ymin','ymax'})))
-    % fallback if missing
-    xl = xlim(ax); yl = ylim(ax);
-    dx = abs(xl(2) - xl(1));
-    dy = abs(yl(2) - yl(1));
-else
-    dx = double(ex.xmax - ex.xmin);
-    dy = double(ex.ymax - ex.ymin);
+dar = ax.DataAspectRatio;
+if isempty(dar) || any(~isfinite(dar)) || dar(1)<=0 || dar(2)<=0
+    dar = [1 1 1];
 end
 
-dx = max(abs(dx), eps);
-dy = max(abs(dy), eps);
+sx = dx / dar(1);
+sy = dy / dar(2);
+desired = sx / sy;           % desired width/height in display units
 
-desired = dx / dy;
-avail = ip(3) / ip(4);
+avail = axp(3) / axp(4);
 
-pb = ip;
+pb = axp;
 if avail > desired
-    newW = ip(4) * desired;
-    pb(1) = ip(1) + 0.5 * (ip(3) - newW);
+    % axes too wide -> width limited by height
+    newW = axp(4) * desired;
+    pb(1) = axp(1) + 0.5*(axp(3)-newW);
     pb(3) = newW;
 else
-    newH = ip(3) / desired;
-    pb(2) = ip(2) + 0.5 * (ip(4) - newH);
+    % axes too tall -> height limited by width
+    newH = axp(3) / desired;
+    pb(2) = axp(2) + 0.5*(axp(4)-newH);
     pb(4) = newH;
 end
 
 ax.Units  = oldAxUnits;
 fig.Units = oldFigUnits;
-
 end
 
 % =========================================================================
@@ -283,7 +293,8 @@ for i = 1:numel(axs)
     a = axs(i);
     try
         xl = xlim(a); yl = ylim(a);
-        mismatch = (abs(xl(1)-tx(1))+abs(xl(2)-tx(2)))/sx + (abs(yl(1)-ty(1))+abs(yl(2)-ty(2)))/sy;
+        mismatch = (abs(xl(1)-tx(1))+abs(xl(2)-tx(2)))/sx + ...
+                   (abs(yl(1)-ty(1))+abs(yl(2)-ty(2)))/sy;
         p = get(a,'Position');
         area = p(3)*p(4);
         score = mismatch - 0.05*area;
