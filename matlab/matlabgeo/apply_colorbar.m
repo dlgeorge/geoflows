@@ -480,6 +480,9 @@ set(hcbar,'Units','pixels');
 cbpix = get(hcbar,'Position');   % [x y w h] pixels
 ti    = get(hcbar,'TightInset'); % [L B R T] pixels
 
+% -------------------------------------------------------------------------
+% Compute label anchor point in hcbar pixel coordinates
+% -------------------------------------------------------------------------
 if mode == "manual"
     units = lower(string(getfield_default(labcfg,'units','pixels')));
     pos = getfield_default(labcfg,'position',[]);
@@ -516,7 +519,10 @@ else
                 xpix = cbpix(3) + gap_px;         ha = 'left';
             end
         end
+
+        % desired vertical center
         ypix = 0.5 * cbpix(4);
+        va = 'middle';
 
     else
         is_north = (loc == "northoutside");
@@ -534,11 +540,17 @@ else
                 ypix = cbpix(4) + gap_px;          va = 'bottom';
             end
         end
+
+        % desired horizontal center
         xpix = 0.5 * cbpix(3);
+        ha = 'center';
     end
 end
 
-text('Parent',hcbar, ...
+% -------------------------------------------------------------------------
+% Create text
+% -------------------------------------------------------------------------
+ht = text('Parent',hcbar, ...
     'Units','pixels', ...
     'Position',[xpix, ypix, 0], ...
     'String',txt, ...
@@ -550,8 +562,35 @@ text('Parent',hcbar, ...
     'Clipping','off', ...
     'Tag','DCLAW_PLOT15_CBAR_LABEL');
 
+% -------------------------------------------------------------------------
+% Pixel-center correction using Extent
+%   - for vertical bar: correct Y so text bbox center hits ypix
+%   - for horizontal bar: correct X so text bbox center hits xpix
+% -------------------------------------------------------------------------
+drawnow;
+try
+    ex = get(ht,'Extent'); % [x y w h] in pixels, same coord system as text
+    if orient == "vertical"
+        target = ypix;
+        center = ex(2) + 0.5*ex(4);
+        d = target - center;
+        p = get(ht,'Position');
+        p(2) = p(2) + d;
+        set(ht,'Position',p);
+    else
+        target = xpix;
+        center = ex(1) + 0.5*ex(3);
+        d = target - center;
+        p = get(ht,'Position');
+        p(1) = p(1) + d;
+        set(ht,'Position',p);
+    end
+catch
+end
+
 set(hcbar,'Units',oldUnits);
 end
+
 
 % =========================================================================
 function v = getfield_default(s, name, dflt)
