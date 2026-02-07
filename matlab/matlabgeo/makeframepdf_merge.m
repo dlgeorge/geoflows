@@ -24,9 +24,12 @@ if st ~= 0
     error('makeframepdf_merge: qpdf not found. Install with: sudo apt install qpdf');
 end
 
-cmd = sprintf('qpdf --overlay "%s" -- "%s" "%s"', txt, bg, out);
-[status, msg] = system(cmd);
+% IMPORTANT: run qpdf with a clean loader environment so MATLAB/conda libs
+% don't override system libstdc++ / libqpdf.
+cmd = sprintf('env -u LD_LIBRARY_PATH -u LD_PRELOAD qpdf --overlay "%s" -- "%s" "%s"', ...
+              txt, bg, out);
 
+[status, msg] = system(cmd);
 if status ~= 0
     error('makeframepdf_merge failed: %s', msg);
 end
