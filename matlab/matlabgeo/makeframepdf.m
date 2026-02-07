@@ -100,31 +100,89 @@ switch pdf_mode
         print(fig, fname, '-dpdf', '-painters');
 
     case "hybrid_text"
-        % Always write parts:
-        bgbase = [fname '_bg'];                  % no extension
+        bgbase = [fname '_bg'];
         bgpdf  = [bgbase '.pdf'];
         txtpdf = [fname '_txt.pdf'];
-        outpdf = [fname '.pdf'];
 
-        % 1) background
-        print(fig, bgbase, '-dpdf', '-opengl');  % -> frame00000_bg.pdf
+        % 1) background raster PDF WITHOUT text/ticks
+        st = plot15_hide_all_text(fig);   % capture/disable
+        print(fig, bgbase, '-dpdf', '-opengl');
+        plot15_restore_all_text(fig, st); % restore
 
-        % 2) overlay (must be on MATLAB path)
-        makeframepdf_overlay;                    % -> frame00000_txt.pdf
+        % 2) vector text overlay PDF (ticks + labels included by updated overlay script)
+        makeframepdf_overlay;             % -> frame00000_txt.pdf
 
         % 3) merge optionally
         if merge_now
-            makeframepdf_merge;                  % -> frame00000.pdf
-
+            makeframepdf_merge;
             if ~keep_parts
                 try, delete(bgpdf); catch, end
                 try, delete(txtpdf); catch, end
             end
-        else
-            % ensure we do NOT leave a stale final pdf around
-            % (optional, but helps avoid confusion):
-            % if exist(outpdf,'file')==2, delete(outpdf); end
         end
 end
 
 set(fig,'Units',oldUnits);
+
+function st = plot15_hide_all_text(fig)
+% Hide all text objects + blank tick labels/axis labels for background export.
+st = struct();
+st.text = findall(fig,'Type','text');
+st.text_visible = get(st.text,'Visible');
+set(st.text,'Visible','off');
+
+axs = findall(fig,'Type','axes');
+st.ax = axs;
+st.ax_state = cell(numel(axs),1);
+
+for i = 1:numel(axs)
+    ax = axs(i);
+    s = struct();
+    try
+        s.XTickLabel = get(ax,'XTickLabel');
+        s.YTickLabel = get(ax,'YTickLabel');
+        s.XTickLabelMode = get(ax,'XTickLabelMode');
+        s.YTickLabelMode = get(ax,'YTickLabelMode');
+        s.XLabelString = get(get(ax,'XLabel'),'String');
+        s.YLabelString = get(get(ax,'YLabel'),'String');
+        s.TitleString  = get(get(ax,'Title'),'String');
+    catch
+    end
+
+    % Blank tick labels (do NOT turn axis off; just blank labels)
+    try, set(ax,'XTickLabel',[],'YTickLabel',[]); catch, end
+    try, set(get(ax,'XLabel'),'String',''); catch, end
+    try, set(get(ax,'YLabel'),'String',''); catch, end
+    try, set(get(ax,'Title'),'String',''); catch, end
+
+    st.ax_state{i} = s;
+end
+end
+
+function plot15_restore_all_text(fig, st)
+% Restore text/ticks after background export.
+try
+    if isfield(st,'text') && ~isempty(st.text)
+        for k = 1:numel(st.text)
+            try, set(st.text(k),'Visible',st.text_visible{k}); catch, end
+        end
+    end
+catch
+end
+
+try
+    axs = st.ax;
+    for i = 1:numel(axs)
+        ax = axs(i);
+        s = st.ax_state{i};
+        try, set(ax,'XTickLabelMode',s.XTickLabelMode); catch, end
+        try, set(ax,'YTickLabelMode',s.YTickLabelMode); catch, end
+        try, set(ax,'XTickLabel',s.XTickLabel); catch, end
+        try, set(ax,'YTickLabel',s.YTickLabel); catch, end
+        try, set(get(ax,'XLabel'),'String',s.XLabelString); catch, end
+        try, set(get(ax,'YLabel'),'String',s.YLabelString); catch, end
+        try, set(get(ax,'Title'),'String', s.TitleString);  catch, end
+    end
+catch
+end
+end
