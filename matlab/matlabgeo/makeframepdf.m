@@ -5,12 +5,14 @@
 %
 % Reads (optionally) from base workspace:
 %   plotcfg.figure.save.pdf_mode = "image" | "vector" | "hybrid_text"
-% If missing, defaults to "image".
+%   plotcfg.figure.save.pdf_hybrid.merge_now  (bool, hybrid_text only)
+%   plotcfg.figure.save.pdf_hybrid.keep_parts (bool, hybrid_text only)
 %
 % Output:
 %   - image:       frame00000.pdf
-%   - hybrid_text: frame00000_bg.pdf  (raster) and frame00000.pdf (final = bg for now)
-%                 (you'll later add overlay merge to replace final)
+%   - vector:      frame00000.pdf
+%   - hybrid_text: frame00000_bg.pdf + frame00000_txt.pdf
+%                 and (if merge_now) frame00000.pdf
 
 framest = num2str(Frame);
 while(size(framest,2))<5
@@ -20,29 +22,50 @@ fname = ['frame' framest];      % no extension
 
 fig = gcf;
 
-% ---------------- determine pdf_mode ----------------
-pdf_mode = "image";
+% ---------------- defaults ----------------
+pdf_mode   = "image";
+merge_now  = false;
+keep_parts = true;
+
+% ---------------- read plotcfg ----------------
 try
     if evalin('base','exist(''plotcfg'',''var'')')
         pc = evalin('base','plotcfg');
         if isstruct(pc) && isfield(pc,'figure') && isstruct(pc.figure) && ...
                 isfield(pc.figure,'save') && isstruct(pc.figure.save)
-            if isfield(pc.figure.save,'pdf_mode') && ~isempty(pc.figure.save.pdf_mode)
-                pdf_mode = lower(string(pc.figure.save.pdf_mode));
-            elseif isfield(pc.figure.save,'pdf_content_type') && ~isempty(pc.figure.save.pdf_content_type)
-                % backward-ish mapping if you still use pdf_content_type
-                ct = lower(string(pc.figure.save.pdf_content_type));
-                if ct == "vector", pdf_mode = "vector"; else, pdf_mode = "image"; end
+
+            savecfg = pc.figure.save;
+
+            if isfield(savecfg,'pdf_mode') && ~isempty(savecfg.pdf_mode)
+                pdf_mode = lower(string(savecfg.pdf_mode));
+            elseif isfield(savecfg,'pdf_content_type') && ~isempty(savecfg.pdf_content_type)
+                ct = lower(string(savecfg.pdf_content_type));
+                if ct == "vector"
+                    pdf_mode = "vector";
+                else
+                    pdf_mode = "image";
+                end
+            end
+
+            if isfield(savecfg,'pdf_hybrid') && isstruct(savecfg.pdf_hybrid)
+                hy = savecfg.pdf_hybrid;
+                if isfield(hy,'merge_now') && ~isempty(hy.merge_now)
+                    merge_now = logical(hy.merge_now);
+                end
+                if isfield(hy,'keep_parts') && ~isempty(hy.keep_parts)
+                    keep_parts = logical(hy.keep_parts);
+                end
             end
         end
     end
 catch
 end
+
 if pdf_mode ~= "image" && pdf_mode ~= "vector" && pdf_mode ~= "hybrid_text"
     pdf_mode = "image";
 end
 
-% ---------------- page = figure (WYSIWYG, no scrunching) ----------------
+% ---------------- page = figure (WYSIWYG) ----------------
 oldUnits = get(fig,'Units');
 set(fig,'Units','pixels');
 pos_px = get(fig,'Position');   % [x y w h] px
@@ -56,14 +79,15 @@ set(fig,'PaperUnits','inches');
 set(fig,'PaperPositionMode','manual');
 set(fig,'PaperPosition',[0 0 win hin]);
 set(fig,'PaperSize',[win hin]);
-
 set(fig,'InvertHardcopy','off');
 
 % ---------------- export ----------------
 switch pdf_mode
+
+    case "image"
+        print(fig, fname, '-dpdf', '-opengl');
+
     case "vector"
-        % WARNING: may be slow/hang for complex scenes.
-        % Prefer exportgraphics if available.
         outfile = [fname '.pdf'];
         if exist('exportgraphics','file') == 2
             try
@@ -71,20 +95,36 @@ switch pdf_mode
                 set(fig,'Units',oldUnits);
                 return
             catch
-                % fall back
             end
         end
-        print(fig, fname, '-dpdf', '-painters');  % no bestfit: page already set
+        print(fig, fname, '-dpdf', '-painters');
 
     case "hybrid_text"
-        % For now: write background raster PDF. Overlay merge is a later step.
-        bgname = [fname '_bg'];         % no extension
-        print(fig, bgname, '-dpdf', '-opengl');   % fast raster PDF
-        % Also provide a default "final" pdf equal to bg until overlay is implemented:
-        copyfile([bgname '.pdf'], [fname '.pdf']);
+        % Always write parts:
+        bgbase = [fname '_bg'];                  % no extension
+        bgpdf  = [bgbase '.pdf'];
+        txtpdf = [fname '_txt.pdf'];
+        outpdf = [fname '.pdf'];
 
-    otherwise % "image"
-        print(fig, fname, '-dpdf', '-opengl');    % fast raster PDF
+        % 1) background
+        print(fig, bgbase, '-dpdf', '-opengl');  % -> frame00000_bg.pdf
+
+        % 2) overlay (must be on MATLAB path)
+        makeframepdf_overlay;                    % -> frame00000_txt.pdf
+
+        % 3) merge optionally
+        if merge_now
+            makeframepdf_merge;                  % -> frame00000.pdf
+
+            if ~keep_parts
+                try, delete(bgpdf); catch, end
+                try, delete(txtpdf); catch, end
+            end
+        else
+            % ensure we do NOT leave a stale final pdf around
+            % (optional, but helps avoid confusion):
+            % if exist(outpdf,'file')==2, delete(outpdf); end
+        end
 end
 
 set(fig,'Units',oldUnits);
