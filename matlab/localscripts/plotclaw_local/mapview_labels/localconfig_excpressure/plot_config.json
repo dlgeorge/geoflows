@@ -99,11 +99,11 @@
       },
       "colorbar": {
             "show": true,
-            "location": "southoutside",
+            "location": "eastoutside",
             "width_frac": 0.015,
             "placement": {
                 "mode": "auto",
-                "gap_to_axes_px": 10,
+                "gap_to_axes_px": 24,
                 "gap_to_axes_frac": null,
                 "units": "normalized",
                 "position": null
@@ -122,12 +122,12 @@
             "label": {
                 "mode": "auto",
                 "text": "scaled excess pressure (-)",
-                "side": "inside",
+                "side": "outside",
                 "font_size": 14,
                 "gap_px": 16,
                 "units": "pixels",
                 "position": null,
-                "rotation": 90,
+                "rotation": null,
                 "interpreter": "none"
                 }
             }

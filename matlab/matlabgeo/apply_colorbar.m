@@ -443,7 +443,7 @@ function apply_plot15_colorbar_label(hcbar, loc, orient, labcfg)
 %
 % labcfg fields:
 %   mode: "auto" | "manual" | "off"
-%   text, font_size, rotation, interpreter, gap_px
+%   text, font_size, rotation (optional), interpreter, gap_px
 %   side: "outside" | "inside"   (auto mode)
 
 if ~isstruct(labcfg)
@@ -462,16 +462,35 @@ if isempty(txt)
     return
 end
 
-lfs   = double(getfield_default(labcfg,'font_size',14));
+lfs    = double(getfield_default(labcfg,'font_size',14));
 gap_px = double(getfield_default(labcfg,'gap_px',16));
-rot   = double(getfield_default(labcfg,'rotation',[]));
 interp = char(string(getfield_default(labcfg,'interpreter','none')));
 label_side = lower(string(getfield_default(labcfg,'side','outside')));
 
-% default rotation: vertical bars rotate 90, horizontal 0
-if isempty(rot)
-    if orient == "vertical", rot = 90; else, rot = 0; end
+% ---- default rotation depends on orientation (unless explicitly provided) ----
+% ---- rotation: allow override, but default by orientation ----
+rot = [];
+if isfield(labcfg,'rotation')
+    rot = labcfg.rotation;
 end
+
+% Treat NaN / [] / empty string as "not specified"
+if isempty(rot) || (isnumeric(rot) && ~isfinite(rot))
+    if orient == "vertical"
+        rot = 90;
+    else
+        rot = 0;
+    end
+else
+    rot = double(rot);
+
+    % Optional safety: if user put 90 but bar is horizontal, assume they forgot
+    % Comment this out if you truly want explicit override behavior.
+    if orient == "horizontal" && abs(rot-90) < 1e-9
+        rot = 0;
+    end
+end
+
 
 try, delete(findall(hcbar,'Tag','DCLAW_PLOT15_CBAR_LABEL')); catch, end
 
@@ -504,6 +523,7 @@ else
     xpix = 0; ypix = 0; ha = 'center'; va = 'middle';
 
     if orient == "vertical"
+        % East/west: label placed left/right of bar
         is_east = (loc == "eastoutside");
 
         if is_east
@@ -520,11 +540,11 @@ else
             end
         end
 
-        % desired vertical center
         ypix = 0.5 * cbpix(4);
         va = 'middle';
 
     else
+        % North/south: label placed above/below bar
         is_north = (loc == "northoutside");
 
         if is_north
@@ -541,7 +561,6 @@ else
             end
         end
 
-        % desired horizontal center
         xpix = 0.5 * cbpix(3);
         ha = 'center';
     end
@@ -564,12 +583,10 @@ ht = text('Parent',hcbar, ...
 
 % -------------------------------------------------------------------------
 % Pixel-center correction using Extent
-%   - for vertical bar: correct Y so text bbox center hits ypix
-%   - for horizontal bar: correct X so text bbox center hits xpix
 % -------------------------------------------------------------------------
 drawnow;
 try
-    ex = get(ht,'Extent'); % [x y w h] in pixels, same coord system as text
+    ex = get(ht,'Extent'); % [x y w h] pixels
     if orient == "vertical"
         target = ypix;
         center = ex(2) + 0.5*ex(4);
@@ -590,6 +607,7 @@ end
 
 set(hcbar,'Units',oldUnits);
 end
+
 
 
 % =========================================================================
