@@ -99,7 +99,7 @@
       },
       "colorbar": {
             "show": true,
-            "location": "eastoutside",
+            "location": "southoutside",
             "width_frac": 0.015,
             "placement": {
                 "mode": "auto",
@@ -122,7 +122,7 @@
             "label": {
                 "mode": "auto",
                 "text": "scaled excess pressure (-)",
-                "side": "outside",
+                "side": "inside",
                 "font_size": 14,
                 "gap_px": 16,
                 "units": "pixels",
