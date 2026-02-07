@@ -51,10 +51,17 @@
   "axes": {
     "show_axes": true,
     "show_ticks": true,
-    "show_labels": false,
-    "xlabel": "x",
-    "ylabel": "y",
-    "box": false
+    "show_labels": true,
+    "xlabel": "easting",
+    "ylabel": "northing",
+    "box": false,
+    "tick_format": {
+        "mode": "usgs", 
+        "units": "m",     
+        "group_digits": 3,
+        "group_separator": "",          
+        "interpreter": "tex"         
+    }
   },
 
 "topo": {

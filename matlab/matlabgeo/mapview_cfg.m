@@ -33,25 +33,30 @@ if getfield_default(getfield_default(cfg,'view',struct()),'topdown',false)
 end
 
 % ---- axes appearance ----
-ax = getfield_default(cfg,'axes',struct());
-if ~getfield_default(ax,'show_axes',true)
+axcfg = getfield_default(cfg,'axes',struct());
+if ~getfield_default(axcfg,'show_axes',true)
     axis off
 else
-    if ~getfield_default(ax,'show_ticks',true)
+    if ~getfield_default(axcfg,'show_ticks',true)
         set(gca,'XTick',[],'YTick',[]);
     end
-    if getfield_default(ax,'show_labels',true)
-        xlabel(getfield_default(ax,'xlabel','x'));
-        ylabel(getfield_default(ax,'ylabel','y'));
+    if getfield_default(axcfg,'show_labels',true)
+        xlabel(getfield_default(axcfg,'xlabel','x'));
+        ylabel(getfield_default(axcfg,'ylabel','y'));
     else
         xlabel(''); ylabel('');
     end
-    set(gca,'Box', onoff(getfield_default(ax,'box',false)));
+    set(gca,'Box', onoff(getfield_default(axcfg,'box',false)));
+
+    % ---- tick label formatting (optional; JSON-driven) ----
+    tf = getfield_default(axcfg,'tick_format',struct());
+    if isstruct(tf)
+        apply_tick_format(gca, tf);
+    end
 end
 
 % ---- safe z for 3D text ----
 z_text = safe_text_z();
-
 clipopt = {'Clipping','off'};
 
 % ---- scalebar ----
@@ -79,21 +84,13 @@ if getfield_default(sb,'show',false)
 end
 
 % ---- textblocks ----
-
-% Prefer cfg.textblocks; fall back to cfg.labels for backward compatibility
 lbl = getfield_default(cfg,'textblocks', getfield_default(cfg,'labels',struct()));
-
 
 % time label (uses base t if available)
 lt = getfield_default(lbl,'time',struct());
 if getfield_default(lt,'show',false)
     t = [];
-    try
-        t = evalin('base','t');
-    catch
-        t = [];
-    end
-
+    try, t = evalin('base','t'); catch, t = []; end
     if ~isempty(t) && isfinite(t)
         fs     = getfield_default(lt,'font_size',24);
         col    = getfield_default(lt,'color','k');
@@ -140,8 +137,117 @@ end
 hold off
 end
 
-
 % ---------------- helpers ----------------
+
+function apply_tick_format(axh, tf)
+% Supports tf.mode:
+%   "plain"  : do nothing
+%   "usgs"   : common-prefix superscript grouping
+%   "printf" : sprintf-based formatting
+
+mode = lower(string(getfield_default(tf,'mode','plain')));
+
+switch mode
+    case "plain"
+        return
+
+    case "usgs"
+        dg = double(getfield_default(tf,'group_digits',3));
+        sep = char(string(getfield_default(tf,'group_separator',''))); % e.g. '\,' or ''
+        interp = char(string(getfield_default(tf,'interpreter','tex')));
+        try, set(axh,'TickLabelInterpreter',interp); catch, end
+
+        xt = get(axh,'XTick'); yt = get(axh,'YTick');
+        set(axh,'XTickLabel', compute_usgs_labels(xt, dg, sep));
+        set(axh,'YTickLabel', compute_usgs_labels(yt, dg, sep));
+
+    case "printf"
+        fmt = char(string(getfield_default(tf,'fmt','%.0f')));
+        interp = char(string(getfield_default(tf,'interpreter','none')));
+        try, set(axh,'TickLabelInterpreter',interp); catch, end
+
+        round_to_int = logical(getfield_default(tf,'round_to_int',true));
+
+        xt = get(axh,'XTick'); yt = get(axh,'YTick');
+        if round_to_int
+            xt = round(xt); yt = round(yt);
+        end
+
+        xlab = arrayfun(@(v) sprintf(fmt, v), xt, 'UniformOutput', false);
+        ylab = arrayfun(@(v) sprintf(fmt, v), yt, 'UniformOutput', false);
+
+        set(axh,'XTickLabel', xlab);
+        set(axh,'YTickLabel', ylab);
+
+    otherwise
+        error('mapview_cfg: axes.tick_format.mode "%s" is not supported. Use "plain", "usgs", or "printf".', mode);
+end
+end
+
+function labels = compute_usgs_labels(values, dg, sep)
+n = numel(values);
+labels = cell(n,1);
+if n == 0, return; end
+
+% Round (UTM ticks are integer meters)
+vs = round(values);
+
+% Convert to strings and split into groups (left padded to align)
+splits = cell(n,1);
+for i = 1:n
+    s = sprintf('%d', vs(i));
+    if startsWith(s,'-'), s = s(2:end); end
+
+    rem_len = mod(numel(s), dg);
+    if rem_len ~= 0
+        s = [repmat('0', 1, dg - rem_len), s];
+    end
+
+    G = {};
+    for k = numel(s):-dg:1
+        g = s(k-dg+1:k);
+        G = [{g}, G]; %#ok<AGROW>
+    end
+    splits{i} = G;
+end
+
+% Find common leading groups (stop at first mismatch)
+ng = numel(splits{1});
+common = true(1,ng);
+for g = 1:ng
+    v0 = splits{1}{g};
+    for i = 2:n
+        if ~strcmp(splits{i}{g}, v0)
+            common(g) = false;
+            break
+        end
+    end
+    if ~common(g), break; end
+end
+
+% Build labels (superscript common groups)
+for i = 1:n
+    G = splits{i};
+    parts = cell(1,ng);
+    for g = 1:ng
+        if common(g)
+            parts{g} = ['^{', G{g}, '}'];
+        else
+            parts{g} = G{g};
+        end
+    end
+
+    s = strjoin(parts, sep);
+
+    if startsWith(s,'^{')
+        s = ['0', s]; % TeX needs a base char
+    end
+    if vs(i) < 0
+        s = ['-', s];
+    end
+    labels{i} = s;
+end
+end
 
 function z = safe_text_z()
 zl = zlim(gca);
@@ -152,3 +258,14 @@ else
 end
 end
 
+function v = getfield_default(s, name, dflt)
+if isstruct(s) && isfield(s,name) && ~isempty(s.(name))
+    v = s.(name);
+else
+    v = dflt;
+end
+end
+
+function s = onoff(tf)
+if tf, s = 'on'; else, s = 'off'; end
+end
