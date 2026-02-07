@@ -59,7 +59,8 @@
         "mode": "usgs", 
         "units": "m",     
         "group_digits": 3,
-        "group_separator": "",          
+        "group_separator": "", 
+        "superscript_first_group": true,         
         "interpreter": "tex"         
     }
   },

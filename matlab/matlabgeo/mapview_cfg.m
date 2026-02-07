@@ -49,9 +49,9 @@ else
     set(gca,'Box', onoff(getfield_default(axcfg,'box',false)));
 
     % ---- tick label formatting (optional; JSON-driven) ----
-    tf = getfield_default(axcfg,'tick_format',struct());
-    if isstruct(tf)
-        apply_tick_format(gca, tf);
+    tfcfg = getfield_default(axcfg,'tick_format',struct());
+    if isstruct(tfcfg)
+        apply_tick_format(gca, tfcfg);
     end
 end
 
@@ -139,34 +139,37 @@ end
 
 % ---------------- helpers ----------------
 
-function apply_tick_format(axh, tf)
-% Supports tf.mode:
+function apply_tick_format(axh, tfcfg)
+% Supports tfcfg.mode:
 %   "plain"  : do nothing
-%   "usgs"   : common-prefix superscript grouping
+%   "usgs"   : common-prefix superscript grouping (cartographic style)
 %   "printf" : sprintf-based formatting
 
-mode = lower(string(getfield_default(tf,'mode','plain')));
+if nargin < 1 || isempty(axh) || ~ishghandle(axh), axh = gca; end
+if nargin < 2 || ~isstruct(tfcfg), tfcfg = struct(); end
+
+mode = lower(string(getfield_default(tfcfg,'mode','plain')));
 
 switch mode
     case "plain"
         return
 
     case "usgs"
-        dg = double(getfield_default(tf,'group_digits',3));
-        sep = char(string(getfield_default(tf,'group_separator',''))); % e.g. '\,' or ''
-        interp = char(string(getfield_default(tf,'interpreter','tex')));
+        dg = double(getfield_default(tfcfg,'group_digits',3));
+        sep = char(string(getfield_default(tfcfg,'group_separator',''))); % e.g. '\,' or ''
+        interp = char(string(getfield_default(tfcfg,'interpreter','tex'))); % match MATLAB look
         try, set(axh,'TickLabelInterpreter',interp); catch, end
 
         xt = get(axh,'XTick'); yt = get(axh,'YTick');
-        set(axh,'XTickLabel', compute_usgs_labels(xt, dg, sep));
-        set(axh,'YTickLabel', compute_usgs_labels(yt, dg, sep));
+        set(axh,'XTickLabel', compute_usgs_labels(xt, dg, sep, tfcfg));
+        set(axh,'YTickLabel', compute_usgs_labels(yt, dg, sep, tfcfg));
 
     case "printf"
-        fmt = char(string(getfield_default(tf,'fmt','%.0f')));
-        interp = char(string(getfield_default(tf,'interpreter','none')));
+        fmt = char(string(getfield_default(tfcfg,'fmt','%.0f')));
+        interp = char(string(getfield_default(tfcfg,'interpreter','none')));
         try, set(axh,'TickLabelInterpreter',interp); catch, end
 
-        round_to_int = logical(getfield_default(tf,'round_to_int',true));
+        round_to_int = logical(getfield_default(tfcfg,'round_to_int',true));
 
         xt = get(axh,'XTick'); yt = get(axh,'YTick');
         if round_to_int
@@ -184,30 +187,33 @@ switch mode
 end
 end
 
-function labels = compute_usgs_labels(values, dg, sep)
+function labels = compute_usgs_labels(values, dg, sep, tfcfg)
 n = numel(values);
 labels = cell(n,1);
 if n == 0, return; end
 
-% Round (UTM ticks are integer meters)
 vs = round(values);
 
-% Convert to strings and split into groups (left padded to align)
+% Split each tick into digit groups WITHOUT padding:
+% first group can be 1..dg digits, remaining are dg digits.
 splits = cell(n,1);
 for i = 1:n
-    s = sprintf('%d', vs(i));
-    if startsWith(s,'-'), s = s(2:end); end
+    s = sprintf('%d', abs(vs(i)));
 
-    rem_len = mod(numel(s), dg);
-    if rem_len ~= 0
-        s = [repmat('0', 1, dg - rem_len), s];
+    L = numel(s);
+    rem_len = mod(L, dg);
+    if rem_len == 0
+        rem_len = dg;
     end
 
     G = {};
-    for k = numel(s):-dg:1
-        g = s(k-dg+1:k);
-        G = [{g}, G]; %#ok<AGROW>
+    G{end+1} = s(1:rem_len); %#ok<AGROW>
+    k = rem_len + 1;
+    while k <= L
+        G{end+1} = s(k:k+dg-1); %#ok<AGROW>
+        k = k + dg;
     end
+
     splits{i} = G;
 end
 
@@ -215,6 +221,17 @@ end
 ng = numel(splits{1});
 common = true(1,ng);
 for g = 1:ng
+    ok = true;
+    for i = 1:n
+        if numel(splits{i}) < g
+            ok = false; break
+        end
+    end
+    if ~ok
+        common(g:end) = false;
+        break
+    end
+
     v0 = splits{1}{g};
     for i = 2:n
         if ~strcmp(splits{i}{g}, v0)
@@ -225,27 +242,32 @@ for g = 1:ng
     if ~common(g), break; end
 end
 
+% TeX limitation: labels cannot start with a superscript. Default: never
+% superscript the first group (keeps MATLAB fonts consistent).
+sup_first = logical(getfield_default(tfcfg,'superscript_first_group',false));
+if ~sup_first && numel(common) >= 1
+    common(1) = false;
+end
+
 % Build labels (superscript common groups)
 for i = 1:n
     G = splits{i};
-    parts = cell(1,ng);
-    for g = 1:ng
-        if common(g)
+    parts = cell(1,numel(G));
+    for g = 1:numel(G)
+        if g <= numel(common) && common(g)
             parts{g} = ['^{', G{g}, '}'];
         else
             parts{g} = G{g};
         end
     end
 
-    s = strjoin(parts, sep);
+    body = strjoin(parts, sep);
 
-    if startsWith(s,'^{')
-        s = ['0', s]; % TeX needs a base char
-    end
     if vs(i) < 0
-        s = ['-', s];
+        body = ['-', body];
     end
-    labels{i} = s;
+
+    labels{i} = body;  % TeX interpreter
 end
 end
 
