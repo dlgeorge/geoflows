@@ -26,5 +26,5 @@ axes(ax);
 plot_gauges_cached(plotcache.gauges);
 
 drawnow;
-makeframepng_runfolder
+makeframefigure_runfolder
 

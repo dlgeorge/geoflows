@@ -9,7 +9,14 @@
     "width_px": 1800,
     "position_px": [50, 50],
     "autosize_width": true,
-    "colorbar_allow_px": 170
+    "colorbar_allow_px": 170,
+      "save": {
+        "enabled": true,
+        "formats": ["png","pdf"],
+        "pdf_renderer": "painters",
+        "png_dpi": 300,
+        "pdf_content_type": "image"
+    }
   },
 
   "params": {
