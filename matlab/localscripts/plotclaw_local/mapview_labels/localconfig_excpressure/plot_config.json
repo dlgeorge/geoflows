@@ -168,14 +168,25 @@
 
   "scalebar": {
     "show": true,
-    "length_m": 5000,
-    "text": "5 km",
-    "line_width": 4,
-    "font_size": 20,
+
+    "style": "zebra",                 
+
+    "length_m": 10000,                 
+    "segments": 5,                    
+    "label_mode": "ends",             
+    "units": "auto",                  
+    "label_above": true,
+
+    "anchor": "lower_left",
     "x_offset_m": 500,
     "y_offset_m": 500,
-    "text_dx_m": 400,
-    "text_dy_m": 300
+
+    "height_frac": 0.012,             
+    "edge_color": "k",
+    "edge_width": 1.2,
+    "font_size": 18,
+    "text_color": "k",
+    "text_dy_frac": 0.006             
   },
 
   "textblocks": {

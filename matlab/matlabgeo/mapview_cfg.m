@@ -87,36 +87,12 @@ if ~isempty(font_name)
 end
 
 % ---- scalebar ----
+% ---- scalebar ----
 sb = getfield_default(cfg,'scalebar',struct());
 if getfield_default(sb,'show',false)
-    L = getfield_default(sb,'length_m',[]);
-    if ~isempty(L)
-        lw = getfield_default(sb,'line_width',4);
-        fs = getfield_default(sb,'font_size',24);
-
-        xs = x1 + getfield_default(sb,'x_offset_m',500);
-        ys = y1 + getfield_default(sb,'y_offset_m',500);
-        xe = xs + L;
-
-        plot3([xs xe],[ys ys],[z_text z_text],'k-','LineWidth',lw);
-
-        txt = getfield_default(sb,'text',sprintf('%.0f m',L));
-        dx  = getfield_default(sb,'text_dx_m',400);
-        dy  = getfield_default(sb,'text_dy_m',300);
-
-        % scalebar text interpreter (optional, default 'none')
-        sb_interp = char(string(getfield_default(sb,'interpreter','none')));
-        if strcmpi(sb_interp,'none')
-            txt = unicode_mathify(txt);
-        end
-
-        text(xs+dx, ys+dy, z_text, txt, ...
-            'FontSize', fs, 'Color','k', ...
-            'Interpreter', sb_interp, ...
-            'VerticalAlignment','bottom','HorizontalAlignment','left', ...
-            txtfont{:}, clipopt{:});
-    end
+    draw_scalebar(sb, x1,x2,y1,y2, z_text);
 end
+
 
 % ---- textblocks ----
 lbl = getfield_default(cfg,'textblocks', getfield_default(cfg,'labels',struct()));
@@ -510,3 +486,165 @@ for k = 1:numel(chars)
     end
 end
 end
+
+function draw_scalebar(sb, x1,x2,y1,y2, z_text)
+%DRAW_SCALEBAR Draw a cartographic scalebar in data coordinates.
+
+W = x2 - x1;
+H = y2 - y1;
+
+L = getfield_default(sb,'length_m',[]);
+if isempty(L) || ~isfinite(L) || L <= 0
+    return
+end
+
+style = lower(string(getfield_default(sb,'style',"line")));
+segments = double(getfield_default(sb,'segments',5));
+segments = max(1, round(segments));
+
+% placement (use your existing anchored_point helper if you like;
+% here we keep your prior offset semantics: x_offset_m/y_offset_m from lower-left-ish)
+anchor = lower(string(getfield_default(sb,'anchor',"lower_left")));
+xoff = double(getfield_default(sb,'x_offset_m',0));
+yoff = double(getfield_default(sb,'y_offset_m',0));
+[x0, y0] = anchored_point(char(anchor), x1,x2,y1,y2, xoff, yoff);
+
+% bar height
+hfrac = double(getfield_default(sb,'height_frac',0.012));
+bar_h = max(0, hfrac) * H;
+
+% edge style
+edge_col = getfield_default(sb,'edge_color','k');
+edge_w   = double(getfield_default(sb,'edge_width',1.2));
+
+% text style
+fs   = double(getfield_default(sb,'font_size',18));
+tcol = getfield_default(sb,'text_color','k');
+tdy  = double(getfield_default(sb,'text_dy_frac',0.006)) * H;
+label_above = logical(getfield_default(sb,'label_above',true));
+
+label_mode = lower(string(getfield_default(sb,'label_mode',"ends"))); % ends|all
+units_mode = lower(string(getfield_default(sb,'units',"auto")));      % auto|m|km
+
+% choose units + formatter
+[unit_str, scale, fmt] = scalebar_units(L, units_mode);
+
+% segment length
+segL = L / segments;
+
+% Draw
+clipopt = {'Clipping','off'};
+
+switch style
+    case "zebra"
+        hold on
+
+        % alternating rectangles
+        for i = 1:segments
+            xi1 = x0 + (i-1)*segL;
+            xi2 = x0 + i*segL;
+
+            if mod(i,2)==1
+                fc = 'k';
+            else
+                fc = 'w';
+            end
+
+            patch('XData',[xi1 xi2 xi2 xi1], ...
+                  'YData',[y0  y0  y0+bar_h y0+bar_h], ...
+                  'ZData',[z_text z_text z_text z_text], ...
+                  'FaceColor',fc, ...
+                  'EdgeColor','none', ...
+                  clipopt{:});
+        end
+
+        % outline
+        plot3([x0 x0+L x0+L x0 x0], ...
+              [y0 y0 y0+bar_h y0+bar_h y0], ...
+              [z_text z_text z_text z_text z_text], ...
+              'Color',edge_col,'LineWidth',edge_w, clipopt{:});
+
+        % labels
+        if label_above
+            ytxt = y0 + bar_h + tdy;
+            va = 'bottom';
+        else
+            ytxt = y0 - tdy;
+            va = 'top';
+        end
+
+        if label_mode == "all"
+            for i = 0:segments
+                xi = x0 + i*segL;
+                val = (xi - x0) * scale; % in unit_str units
+                txt = sprintf(fmt, val);
+                text(xi, ytxt, z_text, txt, ...
+                    'FontSize',fs,'Color',tcol, ...
+                    'HorizontalAlignment','center', ...
+                    'VerticalAlignment',va, ...
+                    'Interpreter','none', clipopt{:});
+            end
+            % unit label at end (small)
+            text(x0+L, ytxt, z_text, unit_str, ...
+                'FontSize',fs,'Color',tcol, ...
+                'HorizontalAlignment','left', ...
+                'VerticalAlignment',va, ...
+                'Interpreter','none', clipopt{:});
+        else
+            % ends only: "0" at left and "5 km" at right
+            text(x0, ytxt, z_text, '0', ...
+                'FontSize',fs,'Color',tcol, ...
+                'HorizontalAlignment','left', ...
+                'VerticalAlignment',va, ...
+                'Interpreter','none', clipopt{:});
+
+            txtR = sprintf(fmt, L*scale);
+            text(x0+L, ytxt, z_text, sprintf('%s %s', txtR, unit_str), ...
+                'FontSize',fs,'Color',tcol, ...
+                'HorizontalAlignment','right', ...
+                'VerticalAlignment',va, ...
+                'Interpreter','none', clipopt{:});
+        end
+
+        hold off
+
+    otherwise
+        % fallback: your old line-based bar
+        lw = double(getfield_default(sb,'line_width',4));
+        plot3([x0 x0+L],[y0 y0],[z_text z_text],'k-','LineWidth',lw, clipopt{:});
+
+        txt = getfield_default(sb,'text',sprintf('%s %s', sprintf(fmt,L*scale), unit_str));
+        dx  = double(getfield_default(sb,'text_dx_m',0));
+        dy  = double(getfield_default(sb,'text_dy_m',bar_h + tdy));
+
+        text(x0+dx, y0+dy, z_text, txt, ...
+            'FontSize',fs,'Color',tcol, ...
+            'VerticalAlignment','bottom','HorizontalAlignment','left', ...
+            'Interpreter','none', clipopt{:});
+end
+end
+
+function [unit_str, scale, fmt] = scalebar_units(L_m, units_mode)
+% scale converts meters -> unit
+switch units_mode
+    case "m"
+        unit_str = 'm';
+        scale = 1.0;
+        fmt = '%.0f';
+    case "km"
+        unit_str = 'km';
+        scale = 1/1000;
+        fmt = '%.0f';
+    otherwise % auto
+        if L_m >= 1000
+            unit_str = 'km';
+            scale = 1/1000;
+            fmt = '%.0f';
+        else
+            unit_str = 'm';
+            scale = 1.0;
+            fmt = '%.0f';
+        end
+end
+end
+
