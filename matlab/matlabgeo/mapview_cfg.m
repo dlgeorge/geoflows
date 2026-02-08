@@ -145,39 +145,120 @@ end
 
 % -------------------------------------------------------------------------
 % params block
+% params block (de-emphasized, optional frame)
 lp = getfield_default(lbl,'params',struct());
 if getfield_default(lp,'show',false)
 
-    lines = getfield_default(lp,'lines',[]);
-    if ~isempty(lines)
+    raw = getfield_default(lp,'lines',[]);
+    if isstring(raw), raw = cellstr(raw); end
+    if isempty(raw), raw = {}; end
 
-        fs     = getfield_default(lp,'font_size',24);
-        col    = getfield_default(lp,'color','k');
-        anchor = getfield_default(lp,'anchor','upper_right');
-        xoff   = getfield_default(lp,'x_offset_frac',0.20) * W;
-        yoff   = getfield_default(lp,'y_offset_frac',0.16) * H;
-        [xp, yp] = anchored_point(anchor, x1,x2,y1,y2, xoff, yoff);
+    % ---- style defaults ----
+    title_txt = char(string(getfield_default(lp,'title','Scenario')));
+    title_fs  = double(getfield_default(lp,'title_font_size',18));
+    body_fs   = double(getfield_default(lp,'body_font_size',14));
 
-        interp = char(string(getfield_default(lp,'interpreter','tex')));
+    col = getfield_default(lp,'color',[0.35 0.35 0.35]);   % gray
+    interp = char(string(getfield_default(lp,'interpreter','none')));
 
-        % normalize to cellstr
-        if isstring(lines), lines = cellstr(lines); end
-        if ~iscell(lines),  lines = cellstr(lines); end
+    anchor = char(string(getfield_default(lp,'anchor','upper_right')));
+    xoff   = double(getfield_default(lp,'x_offset_frac',0.20)) * W;
+    yoff   = double(getfield_default(lp,'y_offset_frac',0.16)) * H;
+    [xp, yp] = anchored_point(anchor, x1,x2,y1,y2, xoff, yoff);
 
-        % If interpreter is none, translate TeX-ish markup to Unicode
-        if strcmpi(interp,'none')
-            for j = 1:numel(lines)
-                lines{j} = unicode_mathify(lines{j});
-            end
+    indent = char(string(getfield_default(lp,'body_indent','')));
+
+    % ---- build body lines ----
+    body = raw(:);
+    if strcmpi(interp,'none')
+        for j = 1:numel(body)
+            body{j} = unicode_mathify(body{j});
+        end
+    end
+    if ~isempty(indent)
+        for j = 1:numel(body)
+            body{j} = [indent, body{j}];
+        end
+    end
+
+    % ---- compute layout: we draw title and body as TWO text objects ----
+    try
+        boxcfg = getfield_default(lp,'box',struct());
+        do_box = logical(getfield_default(boxcfg,'show',false));
+    catch
+        do_box = false;
+        boxcfg = struct();
+    end
+
+    % Title
+    ht_title = text(xp, yp, z_text, title_txt, ...
+        'FontSize', title_fs, 'Color', col, ...
+        'Interpreter', interp, ...
+        'VerticalAlignment','top','HorizontalAlignment','left', clipopt{:});
+
+    drawnow;  % needed for Extent
+    et = get(ht_title,'Extent'); % [x y w h] in data units for this axes
+
+    % Body starts just below title
+    line_gap = double(getfield_default(lp,'line_gap_frac',0.015)) * H; % small gap in data units
+    y_body = yp - et(4) - line_gap;
+
+    ht_body = [];
+    if ~isempty(body)
+        ht_body = text(xp, y_body, z_text, body, ...
+            'FontSize', body_fs, 'Color', col, ...
+            'Interpreter', interp, ...
+            'VerticalAlignment','top','HorizontalAlignment','left', clipopt{:});
+        drawnow;
+    end
+
+    % ---- optional frame (no fill) around both title+body ----
+    if do_box
+        % Convert extents to pixels for padding control
+        pad_px = double(getfield_default(boxcfg,'padding_px',6));
+        edge_col = getfield_default(boxcfg,'edge_color',[0.5 0.5 0.5]);
+        lw = double(getfield_default(boxcfg,'line_width',1.0));
+        bg = char(string(getfield_default(boxcfg,'background','none')));
+
+        % Get combined extent in axes data units (simpler than pixel math)
+        ext_all = et;
+        if ~isempty(ht_body) && ishghandle(ht_body)
+            eb = get(ht_body,'Extent');
+            x0 = min(et(1), eb(1));
+            y0 = min(et(2), eb(2));
+            x1e = max(et(1)+et(3), eb(1)+eb(3));
+            y1e = max(et(2)+et(4), eb(2)+eb(4));
+            ext_all = [x0, y0, x1e-x0, y1e-y0];
         end
 
-        text(xp, yp, z_text, cellstr(lines), ...
-            'FontSize', fs, 'Color', col, ...
-            'Interpreter', interp, ...
-            'VerticalAlignment','top','HorizontalAlignment','left', ...
-            txtfont{:}, clipopt{:});
+        % Pad in data units using axis scale (approx from pixels)
+        % (Good enough for “legend” feel)
+        axp = get(gca,'Position');
+        figp = get(gcf,'Position');
+        ax_pix_w = axp(3) * figp(3);
+        ax_pix_h = axp(4) * figp(4);
+        xpad = pad_px * (diff(xlim(gca)) / max(ax_pix_w,1));
+        ypad = pad_px * (diff(ylim(gca)) / max(ax_pix_h,1));
+
+        rx = ext_all(1) - xpad;
+        ry = ext_all(2) - ypad;
+        rw = ext_all(3) + 2*xpad;
+        rh = ext_all(4) + 2*ypad;
+
+        face = 'none';
+        if ~strcmpi(bg,'none')
+            face = bg; % allow user-specified fill if ever wanted
+        end
+
+        rectangle('Position',[rx ry rw rh], ...
+            'EdgeColor', edge_col, ...
+            'FaceColor', face, ...
+            'LineWidth', lw, ...
+            'Clipping','off');
     end
 end
+
+
 
 % ---- CRS block ----
 lc = getfield_default(lbl,'crs',struct());
@@ -647,4 +728,74 @@ switch units_mode
         end
 end
 end
+
+function [x, y, w, h] = combined_text_extent_pixels(ax, ht_title, ht_body)
+% Return combined extent of title+body in AXES pixel coordinates.
+% x,y are lower-left in pixels; w,h pixel size.
+
+oldAxUnits = ax.Units;
+ax.Units = 'pixels';
+
+E = []; % extents in pixels
+if ~isempty(ht_title) && ishghandle(ht_title)
+    set(ht_title,'Units','pixels');
+    E = [E; get(ht_title,'Extent')];
+end
+if ~isempty(ht_body) && ishghandle(ht_body)
+    set(ht_body,'Units','pixels');
+    E = [E; get(ht_body,'Extent')];
+end
+
+ax.Units = oldAxUnits;
+
+if isempty(E)
+    x=0;y=0;w=0;h=0; return
+end
+x0 = min(E(:,1));
+y0 = min(E(:,2));
+x1 = max(E(:,1)+E(:,3));
+y1 = max(E(:,2)+E(:,4));
+x = x0; y = y0; w = x1-x0; h = y1-y0;
+end
+
+function pad_px = data_padfrac_to_pixels(ax, xpad_data, ypad_data)
+% Convert data padding to pixel padding (approx).
+old = ax.Units; ax.Units='pixels';
+ap = ax.Position; % pixels
+ax.Units = old;
+
+xl = xlim(ax); yl = ylim(ax);
+px_per_x = ap(3) / max(abs(xl(2)-xl(1)), eps);
+px_per_y = ap(4) / max(abs(yl(2)-yl(1)), eps);
+
+pad_px = [xpad_data*px_per_x, ypad_data*px_per_y];
+end
+
+function rect = pixels_rect_to_data(ax, xpix, ypix, wpix, hpix, z)
+% Return 5x3 polygon (closed) for rectangle in DATA coords given pixel rect.
+% Uses axes position mapping assuming linear axes.
+
+oldAxUnits = ax.Units;
+ax.Units = 'pixels';
+ap = ax.Position; % [x y w h] in figure pixels
+ax.Units = oldAxUnits;
+
+xl = xlim(ax); yl = ylim(ax);
+
+% pixel -> normalized within axes -> data
+toDataX = @(xp) xl(1) + (xp / max(ap(3),1)) * (xl(2)-xl(1));
+toDataY = @(yp) yl(1) + (yp / max(ap(4),1)) * (yl(2)-yl(1));
+
+x0 = toDataX(xpix);
+x1 = toDataX(xpix + wpix);
+y0 = toDataY(ypix);
+y1 = toDataY(ypix + hpix);
+
+rect = [x0 y0 z;
+        x1 y0 z;
+        x1 y1 z;
+        x0 y1 z;
+        x0 y0 z];
+end
+
 
