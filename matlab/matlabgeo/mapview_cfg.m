@@ -34,11 +34,23 @@ end
 
 % ---- axes appearance ----
 axcfg = getfield_default(cfg,'axes',struct());
+axh = gca;
+
+% global font control (optional, but helps matching everything)
+font_name = getfield_default(axcfg,'font_name',[]);
+base_fs   = getfield_default(axcfg,'font_size',[]);
+if ~isempty(font_name)
+    try, set(axh,'FontName',char(string(font_name))); catch, end
+end
+if ~isempty(base_fs)
+    try, set(axh,'FontSize',double(base_fs)); catch, end
+end
+
 if ~getfield_default(axcfg,'show_axes',true)
     axis off
 else
     if ~getfield_default(axcfg,'show_ticks',true)
-        set(gca,'XTick',[],'YTick',[]);
+        set(axh,'XTick',[],'YTick',[]);
     end
     if getfield_default(axcfg,'show_labels',true)
         xlabel(getfield_default(axcfg,'xlabel','x'));
@@ -46,12 +58,21 @@ else
     else
         xlabel(''); ylabel('');
     end
-    set(gca,'Box', onoff(getfield_default(axcfg,'box',false)));
+    set(axh,'Box', onoff(getfield_default(axcfg,'box',false)));
+
+    % ensure axis labels match chosen font as well
+    if ~isempty(font_name)
+        try
+            set(get(axh,'XLabel'),'FontName',char(string(font_name)));
+            set(get(axh,'YLabel'),'FontName',char(string(font_name)));
+        catch
+        end
+    end
 
     % ---- tick label formatting (optional; JSON-driven) ----
     tfcfg = getfield_default(axcfg,'tick_format',struct());
     if isstruct(tfcfg)
-        apply_tick_format(gca, tfcfg);
+        apply_tick_format(axh, tfcfg);
     end
 end
 
@@ -59,10 +80,16 @@ end
 z_text = safe_text_z();
 clipopt = {'Clipping','off'};
 
+% Helper: apply font to any text object we create
+txtfont = {};
+if ~isempty(font_name)
+    txtfont = {'FontName', char(string(font_name))};
+end
+
 % ---- scalebar ----
 sb = getfield_default(cfg,'scalebar',struct());
 if getfield_default(sb,'show',false)
-    L  = getfield_default(sb,'length_m',[]);
+    L = getfield_default(sb,'length_m',[]);
     if ~isempty(L)
         lw = getfield_default(sb,'line_width',4);
         fs = getfield_default(sb,'font_size',24);
@@ -77,20 +104,30 @@ if getfield_default(sb,'show',false)
         dx  = getfield_default(sb,'text_dx_m',400);
         dy  = getfield_default(sb,'text_dy_m',300);
 
+        % scalebar text interpreter (optional, default 'none')
+        sb_interp = char(string(getfield_default(sb,'interpreter','none')));
+        if strcmpi(sb_interp,'none')
+            txt = unicode_mathify(txt);
+        end
+
         text(xs+dx, ys+dy, z_text, txt, ...
             'FontSize', fs, 'Color','k', ...
-            'VerticalAlignment','bottom','HorizontalAlignment','left', clipopt{:});
+            'Interpreter', sb_interp, ...
+            'VerticalAlignment','bottom','HorizontalAlignment','left', ...
+            txtfont{:}, clipopt{:});
     end
 end
 
 % ---- textblocks ----
 lbl = getfield_default(cfg,'textblocks', getfield_default(cfg,'labels',struct()));
 
+% -------------------------------------------------------------------------
 % time label (uses base t if available)
 lt = getfield_default(lbl,'time',struct());
 if getfield_default(lt,'show',false)
     t = [];
     try, t = evalin('base','t'); catch, t = []; end
+
     if ~isempty(t) && isfinite(t)
         fs     = getfield_default(lt,'font_size',24);
         col    = getfield_default(lt,'color','k');
@@ -103,41 +140,73 @@ if getfield_default(lt,'show',false)
         m = floor((t - 3600*h)/60);
         s = t - 3600*h - 60*m;
 
-        lines = {sprintf('\\it t = %02.0f:%02.0f:%02.0f', h, m, s)};
+        % interpreter controls font consistency: default 'tex'
+        t_interp = char(string(getfield_default(lt,'interpreter','tex')));
+
+        % default: no italics (keeps fonts consistent)
+        t_prefix = char(string(getfield_default(lt,'prefix','t = ')));
+
+        line1 = sprintf('%s%02.0f:%02.0f:%02.0f', t_prefix, h, m, s);
+        lines = {line1};
+
         if getfield_default(lt,'show_hms_caption',false)
             lines{end+1} = '(hr:min:sec)';
         end
 
+        if strcmpi(t_interp,'none')
+            for j = 1:numel(lines)
+                lines{j} = unicode_mathify(lines{j});
+            end
+        end
+
         text(xt, yt, z_text, lines, ...
             'FontSize', fs, 'Color', col, ...
-            'VerticalAlignment','top','HorizontalAlignment','left', clipopt{:});
+            'Interpreter', t_interp, ...
+            'VerticalAlignment','top','HorizontalAlignment','left', ...
+            txtfont{:}, clipopt{:});
     end
 end
 
+% -------------------------------------------------------------------------
 % params block
 lp = getfield_default(lbl,'params',struct());
 if getfield_default(lp,'show',false)
+
     lines = getfield_default(lp,'lines',[]);
     if ~isempty(lines)
+
         fs     = getfield_default(lp,'font_size',24);
         col    = getfield_default(lp,'color','k');
-        interp = getfield_default(lp,'interpreter','latex');
         anchor = getfield_default(lp,'anchor','upper_right');
         xoff   = getfield_default(lp,'x_offset_frac',0.20) * W;
         yoff   = getfield_default(lp,'y_offset_frac',0.16) * H;
         [xp, yp] = anchored_point(anchor, x1,x2,y1,y2, xoff, yoff);
 
+        interp = char(string(getfield_default(lp,'interpreter','tex')));
+
+        % normalize to cellstr
+        if isstring(lines), lines = cellstr(lines); end
+        if ~iscell(lines),  lines = cellstr(lines); end
+
+        % If interpreter is none, translate TeX-ish markup to Unicode
+        if strcmpi(interp,'none')
+            for j = 1:numel(lines)
+                lines{j} = unicode_mathify(lines{j});
+            end
+        end
+
         text(xp, yp, z_text, cellstr(lines), ...
             'FontSize', fs, 'Color', col, ...
             'Interpreter', interp, ...
-            'VerticalAlignment','top','HorizontalAlignment','left', clipopt{:});
+            'VerticalAlignment','top','HorizontalAlignment','left', ...
+            txtfont{:}, clipopt{:});
     end
 end
 
 hold off
 end
 
-% ---------------- helpers ----------------
+% ============================== helpers ==================================
 
 function apply_tick_format(axh, tfcfg)
 % Supports tfcfg.mode:
@@ -157,7 +226,7 @@ switch mode
     case "usgs"
         dg = double(getfield_default(tfcfg,'group_digits',3));
         sep = char(string(getfield_default(tfcfg,'group_separator',''))); % e.g. '\,' or ''
-        interp = char(string(getfield_default(tfcfg,'interpreter','tex'))); % match MATLAB look
+        interp = char(string(getfield_default(tfcfg,'interpreter','tex')));
         try, set(axh,'TickLabelInterpreter',interp); catch, end
 
         xt = get(axh,'XTick'); yt = get(axh,'YTick');
@@ -195,7 +264,6 @@ if n == 0, return; end
 vs = round(values);
 
 % Split each tick into digit groups WITHOUT padding:
-% first group can be 1..dg digits, remaining are dg digits.
 splits = cell(n,1);
 for i = 1:n
     s = sprintf('%d', abs(vs(i)));
@@ -217,7 +285,7 @@ for i = 1:n
     splits{i} = G;
 end
 
-% Find common leading groups (stop at first mismatch)
+% Find common leading groups
 ng = numel(splits{1});
 common = true(1,ng);
 for g = 1:ng
@@ -242,14 +310,12 @@ for g = 1:ng
     if ~common(g), break; end
 end
 
-% TeX limitation: labels cannot start with a superscript. Default: never
-% superscript the first group (keeps MATLAB fonts consistent).
+% Default: never superscript the first group (TeX base issue)
 sup_first = logical(getfield_default(tfcfg,'superscript_first_group',false));
 if ~sup_first && numel(common) >= 1
     common(1) = false;
 end
 
-% Build labels (superscript common groups)
 for i = 1:n
     G = splits{i};
     parts = cell(1,numel(G));
@@ -267,7 +333,7 @@ for i = 1:n
         body = ['-', body];
     end
 
-    labels{i} = body;  % TeX interpreter
+    labels{i} = body;
 end
 end
 
@@ -290,4 +356,124 @@ end
 
 function s = onoff(tf)
 if tf, s = 'on'; else, s = 'off'; end
+end
+
+function out = unicode_mathify(in)
+%UNICODE_MATHIFY Convert a small subset of TeX/LaTeX-ish markup to Unicode.
+% Intended ONLY when Interpreter="none".
+
+if isempty(in)
+    out = in;
+    return
+end
+if isstring(in), in = char(in); end
+out = in;
+
+pairs = {
+    '\approx', '≈'
+    '\times',  '×'
+    '\cdot',   '·'
+    '\pm',     '±'
+    '\leq',    '≤'
+    '\geq',    '≥'
+    '\neq',    '≠'
+    '\to',     '→'
+    '\rho',    'ρ'
+    '\alpha',  'α'
+    '\beta',   'β'
+    '\gamma',  'γ'
+    '\delta',  'δ'
+    '\Delta',  'Δ'
+    '\mu',     'μ'
+    '\sigma',  'σ'
+    '\phi',    'φ'
+    '\eta',    'η'
+    '\kappa',  'κ'
+    '\nu',     'ν'
+    '\pi',     'π'
+    '\theta',  'θ'
+    '\lambda', 'λ'
+    '\Omega',  'Ω'
+    '\omega',  'ω'
+    '\epsilon','ε'
+};
+for i = 1:size(pairs,1)
+    out = strrep(out, pairs{i,1}, pairs{i,2});
+end
+
+out = strrep(out, '\,', ' ');
+out = strrep(out, '\ ', ' ');
+out = strrep(out, 'M m', 'Mm');
+
+out = replace_braced(out, 'sup');
+out = replace_braced(out, 'sub');
+out = replace_single(out, 'sup');
+out = replace_single(out, 'sub');
+end
+
+function s = replace_braced(s, kind)
+if strcmp(kind,'sup')
+    pat = '\^\{([^}]*)\}';
+else
+    pat = '_\{([^}]*)\}';
+end
+
+while true
+    [tok, st, en] = regexp(s, pat, 'tokens', 'start', 'end', 'once');
+    if isempty(st), break; end
+    content = tok{1};
+    if strcmp(kind,'sup')
+        rep = map_to_unicode(content, true);
+    else
+        rep = map_to_unicode(content, false);
+    end
+    s = [s(1:st-1), rep, s(en+1:end)];
+end
+end
+
+function s = replace_single(s, kind)
+if strcmp(kind,'sup')
+    pat = '\^([^\s])';
+else
+    pat = '_([^\s])';
+end
+
+while true
+    [tok, st, en] = regexp(s, pat, 'tokens', 'start', 'end', 'once');
+    if isempty(st), break; end
+    content = tok{1};
+    if strcmp(kind,'sup')
+        rep = map_to_unicode(content, true);
+    else
+        rep = map_to_unicode(content, false);
+    end
+    s = [s(1:st-1), rep, s(en+1:end)];
+end
+end
+
+function out = map_to_unicode(in, is_sup)
+if isempty(in), out = ''; return; end
+if isstring(in), in = char(in); end
+in = regexprep(in, '\s+', '');
+
+if is_sup
+    keys = {'0','1','2','3','4','5','6','7','8','9','+','-','(',')','n','i'};
+    vals = {'⁰','¹','²','³','⁴','⁵','⁶','⁷','⁸','⁹','⁺','⁻','⁽','⁾','ⁿ','ⁱ'};
+else
+    keys = {'0','1','2','3','4','5','6','7','8','9','+','-','(',')','a','e','o','x','i','r','u','v'};
+    vals = {'₀','₁','₂','₃','₄','₅','₆','₇','₈','₉','₊','₋','₍','₎','ₐ','ₑ','ₒ','ₓ','ᵢ','ᵣ','ᵤ','ᵥ'};
+end
+
+mp = containers.Map(keys, vals);
+
+out = '';
+chars = cellstr(regexp(in, '.', 'match'));
+for k = 1:numel(chars)
+    c = chars{k};
+    if isKey(mp, c)
+        out = [out, mp(c)]; %#ok<AGROW>
+    else
+        out = [out, c]; %#ok<AGROW>
+    end
+end
 end

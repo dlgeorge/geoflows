@@ -14,10 +14,8 @@
         "enabled": true,
         "formats": ["png","pdf"],
         "pdf_mode": "hybrid_text",
-        "pdf_hybrid": {
-            "merge_now": false,
-            "keep_parts": true}
-        },
+        "pdf_hybrid": {"merge_now": false,"keep_parts": true}},
+    "font": {"name": "Helvetica","size": 20},
     "pdf_renderer": "painters",
     "pdf_content_type": "image"
   },
@@ -52,8 +50,10 @@
     "show_axes": true,
     "show_ticks": true,
     "show_labels": true,
-    "xlabel": "easting",
-    "ylabel": "northing",
+    "font_name": "Helvetica",
+    "font_size": null,
+    "xlabel": "Easting",
+    "ylabel": "Northing",
     "box": false,
     "tick_format": {
         "mode": "usgs", 
@@ -129,7 +129,7 @@
 
             "ticks": {
                 "side": "outside",
-                "font_size": 14
+                "font_size": 18
                 },
 
             "separators": {
@@ -141,7 +141,7 @@
                 "mode": "auto",
                 "text": "scaled excess pressure (-)",
                 "side": "outside",
-                "font_size": 14,
+                "font_size": 18,
                 "gap_px": 16,
                 "units": "pixels",
                 "position": null,
@@ -171,7 +171,7 @@
     "length_m": 5000,
     "text": "5 km",
     "line_width": 4,
-    "font_size": 24,
+    "font_size": 20,
     "x_offset_m": 500,
     "y_offset_m": 500,
     "text_dx_m": 400,
@@ -179,30 +179,32 @@
   },
 
   "textblocks": {
-    "time": {
-      "show": true,
-      "font_size": 24,
-      "color": "k",
-      "anchor": "upper_right",
-      "x_offset_frac": 0.20,
-      "y_offset_frac": 0.06,
-      "show_hms_caption": false
-    },
+        "time": {
+        "show": true,
+        "font_size": 20,
+        "color": "k",
+        "anchor": "upper_right",
+        "interpreter": "tex",
+        "prefix": "t = ",
+        "x_offset_frac": 0.20,
+        "y_offset_frac": 0.06,
+        "show_hms_caption": false
+        },
 
-    "params": {
-      "show": true,
-      "font_size": 24,
-      "color": "k",
-      "interpreter": "latex",
-      "anchor": "upper_right",
-      "x_offset_frac": 0.20,
-      "y_offset_frac": 0.16,
-      "lines": [
-        "$ V \\approx 260  \\mathrm{M m^3}$",
-        "$ k_0 = 10^{-12}$",
-        "cell size = 10 m",
-        "sim-2025-09-12"
-      ]
-    }
+        "params": {
+        "show": true,
+        "font_size": 20,
+        "color": "k",
+        "anchor": "upper_right",
+        "x_offset_frac": 0.20,
+        "y_offset_frac": 0.16,
+        "interpreter": "none",
+        "lines": [
+            "V \\approx 260  M m^3",
+            "k_0 = 10^{-12}",
+            "cell size = 10 m",
+            "sim-2025-09-12"
+            ]
+        }
   }
 }

@@ -1,4 +1,3 @@
-set(gca,'FontSize',16);
 
 plotcfg   = evalin('base','plotcfg');
 plotcache = evalin('base','plotcache');
