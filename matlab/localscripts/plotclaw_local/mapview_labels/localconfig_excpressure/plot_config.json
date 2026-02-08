@@ -180,31 +180,41 @@
 
   "textblocks": {
         "time": {
-        "show": true,
-        "font_size": 20,
-        "color": "k",
-        "anchor": "upper_right",
-        "interpreter": "tex",
-        "prefix": "t = ",
-        "x_offset_frac": 0.20,
-        "y_offset_frac": 0.06,
-        "show_hms_caption": false
-        },
+            "show": true,
+            "font_size": 20,
+            "color": "k",
+            "anchor": "upper_right",
+            "interpreter": "tex",
+            "prefix": "t = ",
+            "x_offset_frac": 0.20,
+            "y_offset_frac": 0.06,
+            "show_hms_caption": false
+            },
 
         "params": {
-        "show": true,
-        "font_size": 20,
-        "color": "k",
-        "anchor": "upper_right",
-        "x_offset_frac": 0.20,
-        "y_offset_frac": 0.16,
-        "interpreter": "none",
-        "lines": [
-            "V \\approx 260  M m^3",
-            "k_0 = 10^{-12}",
-            "cell size = 10 m",
-            "sim-2025-09-12"
-            ]
-        }
+            "show": true,
+            "font_size": 20,
+            "color": "k",
+            "anchor": "upper_right",
+            "x_offset_frac": 0.20,
+            "y_offset_frac": 0.16,
+            "interpreter": "none",
+            "lines": [
+                "V \\approx 260  M m^3",
+                "k_0 = 10^{-12}",
+                "cell size = 10 m",
+                "sim-2025-09-12"
+                ]
+            },
+        "crs": {
+            "show": true,
+            "text": "CRS: NAD83 / UTM Zone 10N (EPSG:3740)",
+            "anchor": "lower_right",
+            "font_size": 12,
+            "color": [0.25, 0.25, 0.25],
+            "interpreter": "none",
+            "x_offset_frac": 0.25,
+            "y_offset_frac": 0.02
+            }
   }
 }

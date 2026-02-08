@@ -203,7 +203,40 @@ if getfield_default(lp,'show',false)
     end
 end
 
+% ---- CRS block ----
+lc = getfield_default(lbl,'crs',struct());
+if getfield_default(lc,'show',false)
+
+    fs     = getfield_default(lc,'font_size',12);
+    col    = getfield_default(lc,'color',[0.25 0.25 0.25]);
+    anchor = getfield_default(lc,'anchor','lower_left');
+    xoff   = getfield_default(lc,'x_offset_frac',0.02) * W;
+    yoff   = getfield_default(lc,'y_offset_frac',0.03) * H;
+    [xc, yc] = anchored_point(anchor, x1,x2,y1,y2, xoff, yoff);
+
+    interp = char(string(getfield_default(lc,'interpreter','none')));
+
+    % Prefer explicit text; else use cfg.crs
+    txt = char(string(getfield_default(lc,'text','')));
+    if isempty(txt)
+        crs = char(string(getfield_default(cfg,'crs','')));
+        if ~isempty(crs)
+            txt = ['CRS: ', crs];
+        end
+    end
+
+    if ~isempty(txt)
+        text(xc, yc, z_text, txt, ...
+            'FontSize', fs, 'Color', col, ...
+            'Interpreter', interp, ...
+            'VerticalAlignment','bottom','HorizontalAlignment','left', clipopt{:});
+    end
+end
+
+
 hold off
+
+
 end
 
 % ============================== helpers ==================================
