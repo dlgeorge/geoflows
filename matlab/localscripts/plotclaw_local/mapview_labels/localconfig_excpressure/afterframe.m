@@ -21,7 +21,7 @@ hsurf = evalin('base','hsurf');
 apply_colorbar(plotcfg, hsurf, ax);
 
 % Make sure overlays draw on the map axes (not the colorbar axes)
-axes(ax);
+%axes(ax);
 plot_gauges_cached(plotcache.gauges);
 
 drawnow;

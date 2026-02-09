@@ -224,3 +224,51 @@ print(fig_ov, [base '_txt'], '-dpdf', '-painters');
 
 close(fig_ov);
 set(fig_src,'Units',oldUnits);
+
+function st = stash_axes_decor(ax)
+% Save a minimal set of axis decoration properties we will overwrite.
+    st = struct();
+    st.XColor = ax.XColor;
+    st.YColor = ax.YColor;
+    st.ZColor = ax.ZColor;
+    st.Box = ax.Box;
+    st.TickDir = ax.TickDir;
+    st.TickLength = ax.TickLength;
+
+    st.XTick = ax.XTick;
+    st.YTick = ax.YTick;
+    st.ZTick = ax.ZTick;
+
+    st.XTickLabel = ax.XTickLabel;
+    st.YTickLabel = ax.YTickLabel;
+    st.ZTickLabel = ax.ZTickLabel;
+    end
+
+    function restore_axes_decor(ax, st)
+    ax.XColor = st.XColor;
+    ax.YColor = st.YColor;
+    ax.ZColor = st.ZColor;
+    ax.Box = st.Box;
+    ax.TickDir = st.TickDir;
+    ax.TickLength = st.TickLength;
+
+    ax.XTick = st.XTick;
+    ax.YTick = st.YTick;
+    ax.ZTick = st.ZTick;
+
+    ax.XTickLabel = st.XTickLabel;
+    ax.YTickLabel = st.YTickLabel;
+    ax.ZTickLabel = st.ZTickLabel;
+    end
+
+    function hide_axes_decor(ax)
+    % Hide spines + ticks (but keep plotted data).
+    ax.Box = 'off';
+    ax.XColor = 'none';
+    ax.YColor = 'none';
+    ax.ZColor = 'none';
+    ax.TickLength = [0 0];
+
+    % Optional: if you prefer to keep grid off too
+    try, ax.XGrid = 'off'; ax.YGrid = 'off'; ax.ZGrid = 'off'; catch, end
+end

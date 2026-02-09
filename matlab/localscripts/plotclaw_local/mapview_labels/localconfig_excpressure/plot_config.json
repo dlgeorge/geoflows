@@ -2,7 +2,7 @@
 
 {
   "crs": "EPSG:3740",
-  "extent": { "xmin": 528000, "ymin": 5390000, "xmax": 595000, "ymax": 5437990 },
+  "extent": { "xmin": 530000, "ymin": 5390000, "xmax": 595000, "ymax": 5437990 },
 
   "figure": {
     "height_px": 1200,
@@ -12,6 +12,7 @@
     "colorbar_allow_px": 170,
     "save": {
         "enabled": true,
+        "dbg_on": true,
         "formats": ["png","pdf"],
         "pdf_mode": "hybrid_text",
         "pdf_hybrid": {"merge_now": false,"keep_parts": true}},
