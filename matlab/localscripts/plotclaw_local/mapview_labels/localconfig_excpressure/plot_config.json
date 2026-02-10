@@ -2,7 +2,7 @@
 
 {
   "crs": "EPSG:3740",
-  "extent": { "xmin": 530000, "ymin": 5390000, "xmax": 595000, "ymax": 5437990 },
+  "extent": { "xmin": 530000, "ymin": 5390000, "xmax": 595000, "ymax": 5435000},
 
   "figure": {
     "height_px": 1200,
