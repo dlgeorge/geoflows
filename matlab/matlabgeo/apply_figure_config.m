@@ -1,23 +1,13 @@
 function apply_figure_config(cfg)
 %APPLY_FIGURE_CONFIG  Apply PlotType=15 figure + axes layout from cfg.figure.
 %
-% What this does (PT13-like behavior):
-%   1) Sets figure pixel size/position from cfg.figure.{height_px,width_px,position_px}
-%   2) Optional autosize_width: width = height * (extent_aspect) + colorbar_allow_px
-%   3) Reserves space for an east/west colorbar by shrinking the MAIN axes width
-%      by colorbar_allow_px pixels (converted to normalized units).
+% Adds support for:
+%   cfg.figure.font.name
+%   cfg.figure.font.size
 %
-% JSON keys used:
-%   cfg.figure.height_px
-%   cfg.figure.width_px
-%   cfg.figure.position_px            [x,y]
-%   cfg.figure.autosize_width         (bool)
-%   cfg.figure.colorbar_allow_px      (pixels, default 170)
-%
-% Notes:
-% - Safe: never throws (warns at most).
-% - Call this BEFORE apply_colorbar() each frame (your afterframe does this).
-% - The axes shrink is idempotent per frame (we recompute from a stored "base" axes pos).
+% Behavior:
+%   - Sets figure defaults (DefaultAxesFont*, DefaultTextFont*) for future objects
+%   - Optionally also applies font to existing axes/text (recommended)
 
 try
     fig = gcf;
@@ -28,7 +18,34 @@ try
     end
     f = cfg.figure;
 
-    % ---------------- figure sizing ----------------
+    % ===================== global figure font defaults =====================
+    ff = getfield_default(f,'font',struct());
+    fname = getfield_default(ff,'name',[]);
+    fsize = getfield_default(ff,'size',[]);
+
+    if ~isempty(fname)
+        try
+            set(fig,'DefaultAxesFontName',char(fname));
+            set(fig,'DefaultTextFontName',char(fname));
+        catch
+        end
+    end
+    if ~isempty(fsize)
+        try
+            set(fig,'DefaultAxesFontSize',double(fsize));
+            set(fig,'DefaultTextFontSize',double(fsize));
+        catch
+        end
+    end
+
+    % ALSO apply to existing objects (so you see it immediately)
+    % This is important if other routines created axes/text before we set defaults,
+    % or if they set explicit fonts.
+    if ~isempty(fname) || ~isempty(fsize)
+        apply_font_to_existing(fig, fname, fsize);
+    end
+
+    % ============================ figure sizing ============================
     pos = get(fig,'Position');   % [x y w h] in pixels
 
     if isfield(f,'height_px') && ~isempty(f.height_px)
@@ -42,19 +59,8 @@ try
         pos(2) = double(f.position_px(2));
     end
     set(fig,'Position',pos);
-    % If figure width changed, reset cached base axes position
-    try
-        prev_w = getappdata(fig,'DCLAW_PREV_FIG_WPX');
-        cur_w  = get(fig,'Position'); cur_w = cur_w(3);
-        if isempty(prev_w) || ~isequal(prev_w, cur_w)
-            setappdata(fig,'DCLAW_BASE_AXPOS',[]);
-            setappdata(fig,'DCLAW_PREV_FIG_WPX',cur_w);
-        end
-    catch
-    end
 
-
-    % ---------------- optional autosize width ----------------
+    % ======================= optional autosize width =======================
     autosize = true;
     if isfield(f,'autosize_width') && ~isempty(f.autosize_width)
         autosize = logical(f.autosize_width);
@@ -78,30 +84,16 @@ try
                 if isfield(f,'colorbar_allow_px') && ~isempty(f.colorbar_allow_px)
                     Wcb = double(f.colorbar_allow_px);
                 end
-                pos = get(fig,'Position');   % re-read (window manager may adjust)
+                pos = get(fig,'Position');
                 Hfig = double(pos(4));
-                map_aspect = W / H;          % width/height in data units
+                map_aspect = W / H;
                 pos(3) = round(Hfig * map_aspect + Wcb);
                 set(fig,'Position',pos);
-                % If figure width changed, reset cached base axes position
-                try
-                    prev_w = getappdata(fig,'DCLAW_PREV_FIG_WPX');
-                    cur_w  = get(fig,'Position'); cur_w = cur_w(3);
-                    if isempty(prev_w) || ~isequal(prev_w, cur_w)
-                        setappdata(fig,'DCLAW_BASE_AXPOS',[]);
-                        setappdata(fig,'DCLAW_PREV_FIG_WPX',cur_w);
-                    end
-                catch
-                end
-
             end
         end
     end
 
-    % ---------------- reserve axes space for colorbar ----------------
-    % This is the critical PT13-like behavior: shrink main axes width so the
-    % colorbar + labels live OUTSIDE the plot panel.
-
+    % =================== reserve axes space for colorbar ===================
     Wcb = 170;
     if isfield(f,'colorbar_allow_px') && ~isempty(f.colorbar_allow_px)
         Wcb = double(f.colorbar_allow_px);
@@ -110,11 +102,9 @@ try
         return
     end
 
-    ax = pick_main_axes(fig);    % robust, not gca
-    %ax = gca;
+    ax = gca;
     set(ax,'Units','normalized');
 
-    % Cache the "base" axes position (before any shrink) once per figure
     basepos = [];
     try
         basepos = getappdata(fig,'DCLAW_BASE_AXPOS');
@@ -126,7 +116,6 @@ try
         try, setappdata(fig,'DCLAW_BASE_AXPOS',basepos); catch, end
     end
 
-    % Convert Wcb pixels to normalized fraction of figure width
     figpos = get(fig,'Position');           % pixels
     fig_w_px = double(figpos(3));
     if ~isfinite(fig_w_px) || fig_w_px <= 0
@@ -134,7 +123,6 @@ try
     end
     allow_frac = Wcb / fig_w_px;
 
-    % Apply shrink from base each time (idempotent)
     newpos = basepos;
     newpos(3) = max(0.05, basepos(3) - allow_frac);
     set(ax,'Position',newpos);
@@ -144,25 +132,36 @@ catch ME
 end
 end
 
-function ax = pick_main_axes(fig)
-axs = findall(fig,'Type','axes');
-ax = [];
-bestA = -inf;
-for i = 1:numel(axs)
-    try
-        p = axs(i).Position;
-        a = p(3)*p(4);
-        % Prefer axes with surface content if possible
-        hasSurf = ~isempty(findall(axs(i),'Type','surface'));
-        score = a + 1e3*double(hasSurf);
-        if score > bestA
-            bestA = score;
-            ax = axs(i);
-        end
-    catch
+% -------------------------------------------------------------------------
+function apply_font_to_existing(fig, fname, fsize)
+% Apply to anything already created (axes + text)
+try
+    axs = findall(fig,'Type','axes');
+    if ~isempty(fname)
+        try, set(axs,'FontName',char(fname)); catch, end
     end
+    if ~isempty(fsize)
+        try, set(axs,'FontSize',double(fsize)); catch, end
+    end
+catch
 end
-if isempty(ax) || ~ishghandle(ax)
-    ax = gca;
+
+try
+    txt = findall(fig,'Type','text');
+    if ~isempty(fname)
+        try, set(txt,'FontName',char(fname)); catch, end
+    end
+    if ~isempty(fsize)
+        try, set(txt,'FontSize',double(fsize)); catch, end
+    end
+catch
+end
+end
+
+function v = getfield_default(s, name, dflt)
+if isstruct(s) && isfield(s,name) && ~isempty(s.(name))
+    v = s.(name);
+else
+    v = dflt;
 end
 end

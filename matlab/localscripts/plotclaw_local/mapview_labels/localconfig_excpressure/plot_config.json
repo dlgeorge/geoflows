@@ -52,7 +52,7 @@
     "show_ticks": true,
     "show_labels": true,
     "font_name": "Helvetica",
-    "font_size": 18,
+    "font_size": null,
     "xlabel": "Easting",
     "ylabel": "Northing",
     "box": false,
