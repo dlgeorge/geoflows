@@ -44,7 +44,9 @@ function C = depth_bins_v1(breaks)
     zrep(nbins) = breaks(end) + delta;
 
     % one color per bin
-    cols = cmaps.ramps.blue_white(nbins);
+    %cols = cmaps.ramps.blue_white(nbins);
+    cols = cmaps.ramps.earth_white_redbrown(nbins);
+
 
     C = [zrep, cols];
 end

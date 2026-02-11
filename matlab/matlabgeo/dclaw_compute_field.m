@@ -116,6 +116,11 @@ switch fname
             F.source = sprintf('mq=%d (literal q-column)', mq_field);
         end
 
+    case {"depth","h"}
+        F.Z = h2;
+        F.name = "depth";
+        F.source = 'convenience: h or mq=1';
+
     case "velocity_norm"
         denom = max(h2, eps_h);
         F.Z = sqrt((hu2./denom).^2 + (hv2./denom).^2);

@@ -11,16 +11,114 @@ classdef ramps
 methods(Static)
 
     function cols = blue_white(n)
-        % Sequential: near-white -> blue
-        anchors = [
-            0.98 0.99 1.00
-            0.70 0.82 0.95
-            0.12 0.28 0.80
-        ];
-        cols = cmaps.ramps.piecewise_lerp(anchors, n);
+        % Strict monotone sequential: white -> dark blue
+        if nargin < 1 || isempty(n)
+            error('n is required');
+        end
+        if ~isscalar(n) || ~isfinite(n) || n < 2
+            error('n must be a scalar >= 2');
+        end
+        n = double(n);
+
+        c0 = [0.98 0.99 1.00];   % near-white
+        c1 = [0.05 0.12 0.55];   % dark blue
+
+        t = linspace(0,1,n).';
+        cols = (1-t).*c0 + t.*c1;
+        cols = min(max(cols,0),1);
     end
 
-    function cols = diverging_brown_white_blue(n)
+    function cols = earth_tan_brown(n)
+        %CMAPS.RAMPS.EARTH_TAN_BROWN  Sequential light->dark earthy ramp.
+        %
+        % Designed for depth-type fields: white -> pale yellow -> tan -> brown -> dark reddish-brown.
+        % Monotone-ish luminance so it stays readable in grayscale / for colorblind viewers.
+        %
+        % Usage:
+        %   cols = cmaps.ramps.earth_tan_brown(n);
+
+            if nargin < 1 || isempty(n)
+                error('n is required');
+            end
+            if ~isscalar(n) || ~isfinite(n) || n < 2
+                error('n must be a scalar >= 2');
+            end
+            n = double(n);
+
+            % Anchors (light -> dark). Tweak if desired, but keep order for monotone luminance.
+            anchors = [
+                0.99 0.99 0.98   % near-white (slightly warm)
+                0.99 0.96 0.72   % pale yellow
+                0.93 0.84 0.58   % tan
+                0.78 0.62 0.40   % brownish
+                0.55 0.36 0.22   % deep brown
+                0.38 0.18 0.12   % dark reddish-brown
+            ];
+
+            cols = cmaps.ramps.piecewise_lerp(anchors, n);
+
+            % Safety clamp
+            cols = min(max(cols,0),1);
+        end
+
+    function cols = white_to_red(n)
+        %CMAPS.RAMPS.EARTH_WHITE_TO_REDBROWN  Strict monotone light->dark ramp.
+        % White -> warm tan -> dark red-brown (via simple endpoint interpolation)
+        %
+        % Usage:
+        %   cols = cmaps.ramps.earth_white_to_redbrown(n);
+
+            if nargin < 1 || isempty(n)
+                error('n is required');
+            end
+            if ~isscalar(n) || ~isfinite(n) || n < 2
+                error('n must be a scalar >= 2');
+            end
+            n = double(n);
+
+            c0 = [0.99 0.99 0.98];   % warm white
+            c1 = [0.45 0.08 0.05];   % dark red-brown (top)
+
+            t = linspace(0,1,n).';
+            cols = (1-t).*c0 + t.*c1;
+            cols = min(max(cols,0),1);
+    end
+
+    function cols = earth_white_redbrown(n)
+    %CMAPS.RAMPS.EARTH_WHITE_YELLOW_TAN_BROWN_REDBROWN
+    % Sequential earthy ramp for depth:
+    %   warm white -> pale yellow -> tan -> brown -> dark red-brown
+    % Designed to be monotone in brightness (good in grayscale) and avoid pink midtones.
+
+        if nargin < 1 || isempty(n)
+            error('n is required');
+        end
+        if ~isscalar(n) || ~isfinite(n) || n < 2
+            error('n must be a scalar >= 2');
+        end
+        n = double(n);
+
+        % Anchors chosen to avoid pink (keep G relatively high until late),
+        % and to keep luminance decreasing.
+        anchors = [
+            0.99 0.99 0.98   % warm white
+            0.99 0.95 0.70   % pale yellow
+            0.90 0.78 0.50   % tan
+            0.72 0.54 0.32   % brown
+            0.55 0.28 0.14   % brown-red (still earthy, not magenta)
+            0.25 0.08 0.03   % much darker brown
+        ];
+
+        cols = cmaps.ramps.piecewise_lerp(anchors, n);
+
+        % Enforce monotone luminance (just in case numerical/anchor tweaks break it)
+        cols = cmaps.ramps.enforce_monotone_luma(cols);
+    end
+
+
+
+
+    function cols = diverging_brown_white_blue_v0(n)
         % Diverging: brown -> white -> blue, with single center white
         brown = [0.42, 0.24, 0.10];
         white = [1.00, 1.00, 1.00];
@@ -84,29 +182,48 @@ methods(Static)
     
     % ---------------- helpers ----------------
 
+    function cols = enforce_monotone_luma(cols)
+    % Ensure perceived brightness never increases down the ramp.
+        w = [0.2126; 0.7152; 0.0722];
+        Y = cols*w;
+
+        for k = 2:size(cols,1)
+            if Y(k) > Y(k-1)
+                target = max(0, Y(k-1) - 1e-6);
+                if Y(k) > 0
+                    cols(k,:) = cols(k,:) * (target / Y(k));
+                    cols(k,:) = min(max(cols(k,:),0),1);
+                    Y(k) = cols(k,:)*w;
+                end
+            end
+        end
+    end
+
     function cols = piecewise_lerp(anchors, n)
+    % Interpolate through K anchors to produce n colors (includes BOTH endpoints).
+    %
+    % anchors: K-by-3
+    % cols   : n-by-3
+
         if nargin < 2 || isempty(n), error('n required'); end
         if ~isscalar(n) || ~isfinite(n) || n < 2
-            error('n must be a scalar >= 2');
+            error('n must be scalar >= 2');
         end
         n = double(n);
 
-        K = size(anchors,1);
-        if K < 2 || size(anchors,2) ~= 3
+        if ~isnumeric(anchors) || size(anchors,2) ~= 3 || size(anchors,1) < 2
             error('anchors must be K-by-3 with K>=2');
         end
 
-        t = linspace(0,1,n).';
-        s = t*(K-1);
-        i = floor(s) + 1;
-        i(i >= K) = K-1;
-        f = s - floor(s);
+        K = size(anchors,1);
+        x  = linspace(0,1,K);
+        xq = linspace(0,1,n);
 
-        c1 = anchors(i,:);
-        c2 = anchors(i+1,:);
-        cols = (1-f).*c1 + f.*c2;
+        cols = interp1(x, anchors, xq, 'linear');   % endpoints included exactly
         cols = min(max(cols,0),1);
     end
+
+
 
     function cols = diverging3(cneg, c0, cpos, n)
         if ~isscalar(n) || ~isfinite(n) || n < 3

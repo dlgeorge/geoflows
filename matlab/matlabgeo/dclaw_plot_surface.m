@@ -69,6 +69,30 @@ else
     eta2colors = mapzcolors(eta2color, C, 0);
 end
 
+% ----------------------------------------------------------------------
+% Lock colormap + CLim for colorbar consistency (discrete mode)
+% NOTE: surface is truecolor, so CLim doesn't affect the surface colors,
+% but it DOES control the colorbar scale/ticks. We force it here so the
+% colorbar stays consistent across frames regardless of data range.
+% ----------------------------------------------------------------------
+if is_discrete
+    ax = gca;
+
+    breaks = cmmeta.breaks(:);
+    if ~isempty(breaks)
+        bin_rgb = C(:,2:4);  % nbins-by-3
+
+        % Use the same colors for the colorbar
+        colormap(ax, bin_rgb);
+
+        lo = breaks(1);
+        hi = breaks(end);
+
+        % tiny pad helps avoid edge/roundoff weirdness at the top bin
+        pad = max(eps(max(1,abs(hi))), 1e-12*(hi-lo+1));
+        set(ax, 'CLimMode','manual', 'CLim',[lo, hi + pad]);
+    end
+end
 
 % ----------------------------------------------------------------------
 % Masking (AMR covered + dry) -- NO ALPHA
