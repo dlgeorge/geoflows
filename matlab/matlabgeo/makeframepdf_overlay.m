@@ -60,7 +60,7 @@ pos_px = get(fig_src,'Position');     % [x y w h] px
 
 fig_ov = figure('Visible','off');
 set(fig_ov,'Units','pixels','Position',pos_px);
-set(fig_ov,'Color','none','InvertHardcopy','off');
+set(fig_ov,'Color','none');
 
 dpi = get(0,'ScreenPixelsPerInch');
 win = pos_px(3)/dpi;  hin = pos_px(4)/dpi;

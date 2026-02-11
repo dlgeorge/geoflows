@@ -290,8 +290,12 @@ if getfield_default(lc,'show',false)
     end
 end
 
-
 hold off
+ax = gca;
+ax.Layer = 'top';   % draw ticks/box/grid above plotted objects
+
+ax.Box = 'on';      % optional
+ax.Layer = 'top';
 
 
 end

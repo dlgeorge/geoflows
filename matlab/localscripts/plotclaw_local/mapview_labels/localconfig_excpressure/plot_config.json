@@ -12,7 +12,7 @@
     "colorbar_allow_px": 170,
     "save": {
         "enabled": true,
-        "dbg_on": true,
+        "dbg_on": false,
         "formats": ["png","pdf"],
         "pdf_mode": "hybrid_text",
         "pdf_hybrid": {"merge_now": false,"keep_parts": true}},
@@ -180,7 +180,7 @@
 
     "anchor": "lower_left",
     "x_offset_m": 500,
-    "y_offset_m": 500,
+    "y_offset_m": 1000,
 
     "height_frac": 0.012,             
     "edge_color": "k",
