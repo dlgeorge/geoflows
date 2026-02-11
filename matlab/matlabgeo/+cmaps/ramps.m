@@ -115,9 +115,6 @@ methods(Static)
         cols = cmaps.ramps.enforce_monotone_luma(cols);
     end
 
-
-
-
     function cols = diverging_brown_white_blue_v0(n)
         % Diverging: brown -> white -> blue, with single center white
         brown = [0.42, 0.24, 0.10];
@@ -179,6 +176,39 @@ methods(Static)
             cols = cols(1:n,:);  % safety
         end
 
+     function cols = water_to_mud(n)
+        %CMAPS.RAMPS.WATER_TO_MUD  Realistic sequential ramp for "water -> muddy water -> mud".
+        % Intended for sv where:
+        %   sv = 0   => clear water
+        %   sv ~0.6+ => muddy / high sediment concentration
+        %
+        % Usage:
+        %   cols = cmaps.ramps.water_to_mud(n);
+
+        if nargin < 1 || isempty(n)
+            error('n is required');
+        end
+        if ~isscalar(n) || ~isfinite(n) || n < 2
+            error('n must be a scalar >= 2');
+        end
+        n = double(n);
+
+        % Anchors: blue -> teal -> murky green-brown -> brown -> dark brown
+        anchors = [
+            0.10 0.30 0.80   % water blue
+            0.12 0.52 0.70   % teal / shallow water
+            0.30 0.62 0.52   % green-gray (murky transition)
+            0.55 0.54 0.32   % muddy water (greenish-brown)
+            0.55 0.36 0.20   % brown
+            0.30 0.18 0.10   % dark brown (max)
+        ];
+
+        cols = cmaps.ramps.piecewise_lerp(anchors, n);
+
+        % Optional: keep within [0,1]
+        cols = min(max(cols,0),1);
+    end
+   
     
     % ---------------- helpers ----------------
 
