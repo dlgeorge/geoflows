@@ -42,6 +42,17 @@ try
         pos(2) = double(f.position_px(2));
     end
     set(fig,'Position',pos);
+    % If figure width changed, reset cached base axes position
+    try
+        prev_w = getappdata(fig,'DCLAW_PREV_FIG_WPX');
+        cur_w  = get(fig,'Position'); cur_w = cur_w(3);
+        if isempty(prev_w) || ~isequal(prev_w, cur_w)
+            setappdata(fig,'DCLAW_BASE_AXPOS',[]);
+            setappdata(fig,'DCLAW_PREV_FIG_WPX',cur_w);
+        end
+    catch
+    end
+
 
     % ---------------- optional autosize width ----------------
     autosize = true;
@@ -72,6 +83,17 @@ try
                 map_aspect = W / H;          % width/height in data units
                 pos(3) = round(Hfig * map_aspect + Wcb);
                 set(fig,'Position',pos);
+                % If figure width changed, reset cached base axes position
+                try
+                    prev_w = getappdata(fig,'DCLAW_PREV_FIG_WPX');
+                    cur_w  = get(fig,'Position'); cur_w = cur_w(3);
+                    if isempty(prev_w) || ~isequal(prev_w, cur_w)
+                        setappdata(fig,'DCLAW_BASE_AXPOS',[]);
+                        setappdata(fig,'DCLAW_PREV_FIG_WPX',cur_w);
+                    end
+                catch
+                end
+
             end
         end
     end
@@ -88,7 +110,8 @@ try
         return
     end
 
-    ax = gca;
+    ax = pick_main_axes(fig);    % robust, not gca
+    %ax = gca;
     set(ax,'Units','normalized');
 
     % Cache the "base" axes position (before any shrink) once per figure
@@ -118,5 +141,28 @@ try
 
 catch ME
     warning('apply_figure_config:failed','%s', ME.message);
+end
+end
+
+function ax = pick_main_axes(fig)
+axs = findall(fig,'Type','axes');
+ax = [];
+bestA = -inf;
+for i = 1:numel(axs)
+    try
+        p = axs(i).Position;
+        a = p(3)*p(4);
+        % Prefer axes with surface content if possible
+        hasSurf = ~isempty(findall(axs(i),'Type','surface'));
+        score = a + 1e3*double(hasSurf);
+        if score > bestA
+            bestA = score;
+            ax = axs(i);
+        end
+    catch
+    end
+end
+if isempty(ax) || ~ishghandle(ax)
+    ax = gca;
 end
 end
