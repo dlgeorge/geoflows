@@ -35,8 +35,9 @@ function C = scaled_excess_pressure_bins_v1(breaks)
     zrep(nbins) = breaks(end) + delta;
     
     % one color per bin (ensures single white for odd nbins)
-    cols = cmaps.diverging_brown_white_blue(nbins);
-    
+    %cols = cmaps.diverging_brown_white_blue(nbins);
+    cols = cmaps.ramps.diverging_brown_white_blue(nbins);
+
     C = [zrep, cols];
     end
     

@@ -86,26 +86,48 @@
   "presets": {
 
     "depth": {
-      "name": "mq",
+      "name": "depth",
       "mq": 1,
       "colormap": {
         "mode": "discrete",
         "cmap_ref": "cmaps.depth_bins_v1",
-        "breaks": [0.01, 0.1, 0.5, 1, 2, 5, 10],
+        "breaks": [0.05, 1.0, 5.0,10.0,50.0,100.0],
         "tick_label_fmt": "%.2g"
       },
       "colorbar": {
-        "show": true,
-        "location": "eastoutside",
-        "tick_side": "outside",
-        "label_side": "outside",
-        "label": "depth (m)",
-        "font_size": 18,
-        "width_frac": 0.03,
-        "separators": true,
-        "separator_line_width": 1.0,
-        "label_pad_frac": 1.2
-      }
+            "show": true,
+            "location": "eastoutside",
+            "width_frac": 0.015,
+            "placement": {
+                "mode": "auto",
+                "gap_to_axes_px": 24,
+                "gap_to_axes_frac": null,
+                "units": "normalized",
+                "position": null
+                },
+
+            "ticks": {
+                "side": "outside",
+                "font_size": 18
+                },
+
+            "separators": {
+                "show": true,
+                "line_width": 1.0
+                },
+
+            "label": {
+                "mode": "auto",
+                "text": "depth (m)",
+                "side": "outside",
+                "font_size": 18,
+                "gap_px": 16,
+                "units": "pixels",
+                "position": null,
+                "rotation": null,
+                "interpreter": "none"
+                }
+            }
     },
 
     "scaled_excess_pressure": {
