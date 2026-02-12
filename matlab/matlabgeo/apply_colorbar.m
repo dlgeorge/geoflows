@@ -10,6 +10,13 @@ function hcbar = apply_colorbar(plotcfg, hsurf, ax_ref)
 % Uses a single placement gap concept:
 %   placement.gap_to_axes_px or placement.gap_to_axes_frac
 % applied along the direction from map->colorbar (x for E/W, y for N/S).
+%
+% NOTE ON "SETTLING":
+% MATLAB often needs an initial render pass before DataAspectRatio/tick extents
+% stabilize. This routine does a "settle pass" in AUTO mode: it computes an
+% initial position, draws the bar, forces a draw, then recomputes the plotbox
+% and updates the bar position once. This eliminates frame-to-frame jumping
+% during the first few frames.
 
 hcbar = [];
 if nargin < 1 || ~isstruct(plotcfg), return; end %#ok<NASGU>
@@ -104,7 +111,26 @@ pl_mode = lower(string(getfield_default(pl,'mode','auto')));
 % single conceptual gap between map and bar, expressed in both x/y normalized
 [gap_x, gap_y] = compute_gap_to_axes(pl, fig_w, fig_h);
 
+% ---- label reserve (AUTO only; computed once, does not depend on plotbox) ----
+labcfg = getfield_default(cbcfg,'label',struct());
+reserve_x = 0;
+reserve_y = 0;
+if isstruct(labcfg) && lower(string(getfield_default(labcfg,'mode','auto'))) ~= "off"
+    if lower(string(getfield_default(labcfg,'side','outside'))) == "inside"
+        reserve_px = double(getfield_default(labcfg,'reserve_px',[]));
+        if isempty(reserve_px)
+            lfs = double(getfield_default(labcfg,'font_size',14));
+            gap = double(getfield_default(labcfg,'gap_px',16));
+            reserve_px = gap + 0.75*lfs + 8; % heuristic
+        end
+        reserve_x = reserve_px / max(fig_w,1);
+        reserve_y = reserve_px / max(fig_h,1);
+    end
+end
+
 % ---- compute cb position ----
+cbpos = [];
+did_auto = false;
 if pl_mode == "manual"
     pos = getfield_default(pl,'position',[]);
     if isempty(pos) || numel(pos) ~= 4
@@ -117,64 +143,18 @@ if pl_mode == "manual"
     else
         cbpos = pos;
     end
-
 else
+    did_auto = true;
+
     % AUTO placement:
     %  - bar spans rendered DATA plotbox along the long dimension
     %  - thickness given by width_frac
     %  - reserve extra space if label.side == "inside"
 
-    drawnow; % ensure xlim/ylim/aspect are settled
+    % Initial settle pass: ensure xlim/ylim/aspect/ticks are rendered
+    drawnow;
 
-    % rendered data plotbox in FIGURE pixels -> normalized figure units
-    pbpix = plotboxpos_pixels(ax);      % [x y w h] pixels
-    pb = [pbpix(1)/max(fig_w,1), pbpix(2)/max(fig_h,1), pbpix(3)/max(fig_w,1), pbpix(4)/max(fig_h,1)];
-
-    % label reserve (only needed for label.side="inside")
-    labcfg = getfield_default(cbcfg,'label',struct());
-    reserve_x = 0;
-    reserve_y = 0;
-    if isstruct(labcfg) && lower(string(getfield_default(labcfg,'mode','auto'))) ~= "off"
-        if lower(string(getfield_default(labcfg,'side','outside'))) == "inside"
-            reserve_px = double(getfield_default(labcfg,'reserve_px',[]));
-            if isempty(reserve_px)
-                lfs = double(getfield_default(labcfg,'font_size',14));
-                gap = double(getfield_default(labcfg,'gap_px',16));
-                reserve_px = gap + 0.75*lfs + 8; % heuristic
-            end
-            reserve_x = reserve_px / max(fig_w,1);
-            reserve_y = reserve_px / max(fig_h,1);
-        end
-    end
-
-    if orient == "vertical"
-        % long dimension matches data box height
-        y0 = pb(2);
-        h0 = pb(4);
-        w0 = wfrac;
-
-        if is_east
-            x0 = pb(1) + pb(3) + gap_x + reserve_x;
-        else % west
-            x0 = pb(1) - gap_x - w0 - reserve_x;
-        end
-
-        cbpos = [x0, y0, w0, h0];
-
-    else
-        % horizontal: long dimension matches data box width
-        x0 = pb(1);
-        w0 = pb(3);
-        h0 = wfrac;
-
-        if is_north
-            y0 = pb(2) + pb(4) + gap_y + reserve_y;
-        else % south
-            y0 = pb(2) - gap_y - h0 - reserve_y;
-        end
-
-        cbpos = [x0, y0, w0, h0];
-    end
+    cbpos = cbpos_from_plotbox(ax, orient, loc, wfrac, gap_x, gap_y, reserve_x, reserve_y, fig_w, fig_h);
 end
 
 % ---- draw discrete bar ----
@@ -266,8 +246,17 @@ if logical(getfield_default(sepcfg,'show',true))
 end
 
 % ---- label ----
-labcfg = getfield_default(cbcfg,'label',struct());
 apply_plot15_colorbar_label(hcbar, loc, orient, labcfg);
+
+% ---- FINAL settle pass (AUTO only): recompute plotbox after ticks/label exist ----
+if did_auto
+    try
+        drawnow;  % finalize text extents / tight insets / aspect layout
+        cbpos2 = cbpos_from_plotbox(ax, orient, loc, wfrac, gap_x, gap_y, reserve_x, reserve_y, fig_w, fig_h);
+        set(hcbar,'Position',cbpos2);
+    catch
+    end
+end
 
 % ---- restore map axes ----
 try
@@ -276,6 +265,50 @@ try
 catch
 end
 
+end
+
+%==========================================================================
+function cbpos = cbpos_from_plotbox(ax, orient, loc, wfrac, gap_x, gap_y, reserve_x, reserve_y, fig_w, fig_h)
+% Compute colorbar position (normalized figure units) from rendered plotbox.
+
+pbpix = plotboxpos_pixels(ax);  % [x y w h] in figure pixels
+pb = [pbpix(1)/max(fig_w,1), pbpix(2)/max(fig_h,1), pbpix(3)/max(fig_w,1), pbpix(4)/max(fig_h,1)];
+
+is_east  = (loc == "eastoutside");
+is_west  = (loc == "westoutside");
+is_north = (loc == "northoutside");
+is_south = (loc == "southoutside");
+
+if orient == "vertical"
+    y0 = pb(2);
+    h0 = pb(4);
+    w0 = wfrac;
+
+    if is_east
+        x0 = pb(1) + pb(3) + gap_x + reserve_x;
+    elseif is_west
+        x0 = pb(1) - gap_x - w0 - reserve_x;
+    else
+        error('cbpos_from_plotbox: vertical orient requires eastoutside or westoutside.');
+    end
+
+    cbpos = [x0, y0, w0, h0];
+
+else
+    x0 = pb(1);
+    w0 = pb(3);
+    h0 = wfrac;
+
+    if is_north
+        y0 = pb(2) + pb(4) + gap_y + reserve_y;
+    elseif is_south
+        y0 = pb(2) - gap_y - h0 - reserve_y;
+    else
+        error('cbpos_from_plotbox: horizontal orient requires northoutside or southoutside.');
+    end
+
+    cbpos = [x0, y0, w0, h0];
+end
 end
 
 %==========================================================================
@@ -467,7 +500,6 @@ gap_px = double(getfield_default(labcfg,'gap_px',16));
 interp = char(string(getfield_default(labcfg,'interpreter','none')));
 label_side = lower(string(getfield_default(labcfg,'side','outside')));
 
-% ---- default rotation depends on orientation (unless explicitly provided) ----
 % ---- rotation: allow override, but default by orientation ----
 rot = [];
 if isfield(labcfg,'rotation')
@@ -483,14 +515,10 @@ if isempty(rot) || (isnumeric(rot) && ~isfinite(rot))
     end
 else
     rot = double(rot);
-
-    % Optional safety: if user put 90 but bar is horizontal, assume they forgot
-    % Comment this out if you truly want explicit override behavior.
     if orient == "horizontal" && abs(rot-90) < 1e-9
         rot = 0;
     end
 end
-
 
 try, delete(findall(hcbar,'Tag','DCLAW_PLOT15_CBAR_LABEL')); catch, end
 
@@ -607,8 +635,6 @@ end
 
 set(hcbar,'Units',oldUnits);
 end
-
-
 
 % =========================================================================
 function v = getfield_default(s, name, dflt)

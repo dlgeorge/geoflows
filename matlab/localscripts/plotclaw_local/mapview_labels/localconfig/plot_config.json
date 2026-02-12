@@ -91,6 +91,7 @@
       "colormap": {
         "mode": "discrete",
         "cmap_ref": "cmaps.depth_bins_v1",
+        "ramp_ref": "cmaps.ramps.earth_white_redbrown",
         "breaks": [0.05, 1.0, 5.0,10.0,50.0],
         "tick_label_fmt": "%.6g"
       },
@@ -135,6 +136,7 @@
       "colormap": {
         "mode": "discrete",
         "cmap_ref": "cmaps.scaled_excess_pressure_bins_v1",
+        "ramp_ref": "cmaps.ramps.diverging_brown_white_blue",
         "breaks": [-0.75, -0.5, -0.25, 0.25, 0.5, 0.75],
         "tick_label_fmt": "%.2g"
       },
@@ -163,6 +165,51 @@
             "label": {
                 "mode": "auto",
                 "text": "scaled excess pressure (-)",
+                "side": "outside",
+                "font_size": 18,
+                "gap_px": 16,
+                "units": "pixels",
+                "position": null,
+                "rotation": null,
+                "interpreter": "none"
+                }
+            }
+    },
+
+    "sv": {
+      "name": "sv",
+      "colormap": {
+        "mode": "discrete",
+        "cmap_ref": "cmaps.sv_bins_v1",
+        "ramp_ref": "cmaps.ramps.water_to_mud",
+        "breaks": [0.005, 0.02, 0.05, 0.10, 0.20, 0.35, 0.50, 0.60],
+        "tick_label_fmt": "%.2g"
+      },
+      "colorbar": {
+            "show": true,
+            "location": "eastoutside",
+            "width_frac": 0.015,
+            "placement": {
+                "mode": "auto",
+                "gap_to_axes_px": 24,
+                "gap_to_axes_frac": null,
+                "units": "normalized",
+                "position": null
+                },
+
+            "ticks": {
+                "side": "outside",
+                "font_size": 18
+                },
+
+            "separators": {
+                "show": true,
+                "line_width": 1.0
+                },
+
+            "label": {
+                "mode": "auto",
+                "text": "solid-volume fraction (-)",
                 "side": "outside",
                 "font_size": 18,
                 "gap_px": 16,

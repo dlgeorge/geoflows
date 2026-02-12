@@ -1,4 +1,6 @@
-function C = depth_bins_v1(breaks)
+function C = depth_bins_v1(breaks, plotcfg, fieldcfg)
+
+%function C = depth_bins_v1(breaks)
 %CMAPS.DEPTH_BINS_V1  Discrete sequential cmap for depth h (mq=1).
 %
 % PlotType=15 discrete semantics:
@@ -45,8 +47,18 @@ function C = depth_bins_v1(breaks)
 
     % one color per bin
     %cols = cmaps.ramps.blue_white(nbins);
-    cols = cmaps.ramps.earth_white_redbrown(nbins);
+    %cols = cmaps.ramps.earth_white_redbrown(nbins);
+    % Default ramp if not specified
+    ramp_ref = "cmaps.ramps.earth_white_redbrown";
 
+    % Allow JSON override: fieldcfg.colormap.ramp_ref
+    if nargin >= 3 && isstruct(fieldcfg) && isfield(fieldcfg,'colormap') ...
+            && isfield(fieldcfg.colormap,'ramp_ref') && ~isempty(fieldcfg.colormap.ramp_ref)
+        ramp_ref = string(fieldcfg.colormap.ramp_ref);
+    end
+
+    % Resolve and call ramp function
+    cols = feval(char(ramp_ref), nbins);
 
     C = [zrep, cols];
 end

@@ -68,7 +68,16 @@ function [C, is_discrete, meta] = dclaw_resolve_colormap(plotcfg, fieldmeta)
         if isempty(breaks)
             error('dclaw_resolve_colormap: discrete mode requires colormap.breaks (interior edges).');
         end
-        Craw = feval(char(cmap_ref), breaks);
+        %Craw = feval(char(cmap_ref), breaks);
+        % Call discrete cmap function. Support optional signature:
+        %   f(breaks) or f(breaks, plotcfg, fieldcfg)
+        try
+            Craw = feval(char(cmap_ref), breaks, plotcfg, fieldcfg);
+        catch ME
+            % Back-compat: old signature f(breaks)
+            Craw = feval(char(cmap_ref), breaks);
+        end
+
     else
         C = feval(char(cmap_ref));
         % validate continuous

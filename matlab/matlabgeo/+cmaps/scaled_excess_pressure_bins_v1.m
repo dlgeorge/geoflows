@@ -1,4 +1,4 @@
-function C = scaled_excess_pressure_bins_v1(breaks)
+function C = scaled_excess_pressure_bins_v1(breaks, plotcfg, fieldcfg)
     %CMAPS.SCALED_EXCESS_PRESSURE_BINS_V1  Discrete diverging cmap for scaled excess pressure.
     %
     % PlotType=15 discrete semantics:
@@ -36,7 +36,19 @@ function C = scaled_excess_pressure_bins_v1(breaks)
     
     % one color per bin (ensures single white for odd nbins)
     %cols = cmaps.diverging_brown_white_blue(nbins);
-    cols = cmaps.ramps.diverging_brown_white_blue(nbins);
+    %cols = cmaps.ramps.diverging_brown_white_blue(nbins);
+
+    % Default ramp if not specified
+    ramp_ref = "cmaps.ramps.diverging_brown_white_blue";
+
+    % Allow JSON override: fieldcfg.colormap.ramp_ref
+    if nargin >= 3 && isstruct(fieldcfg) && isfield(fieldcfg,'colormap') ...
+            && isfield(fieldcfg.colormap,'ramp_ref') && ~isempty(fieldcfg.colormap.ramp_ref)
+        ramp_ref = string(fieldcfg.colormap.ramp_ref);
+    end
+
+    % Resolve and call ramp function
+    cols = feval(char(ramp_ref), nbins);
 
     C = [zrep, cols];
     end
