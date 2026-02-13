@@ -136,8 +136,20 @@ def rename_frameindex2time(
         raise ValueError("out_interval must be a positive integer (or None)")
 
     out_basename2 = out_basename if out_basename is not None else in_basename
-    out_dir_name = Path(out_dir) if out_dir is not None else Path(f"named_by_{output_unit}")
-    output_dir = (input_dir / out_dir_name).resolve()
+    #out_dir_name = Path(out_dir) if out_dir is not None else Path(f"named_by_{output_unit}")
+    #output_dir = (input_dir / out_dir_name).resolve()
+
+    if out_dir is None:
+        output_dir = Path(f"named_by_{output_unit}").resolve()
+    else:
+        out_path = Path(out_dir)
+        if out_path.is_absolute():
+            output_dir = out_path.resolve()
+        else:
+        # Interpret relative to current working directory (driver location)
+        output_dir = (Path.cwd() / out_path).resolve()
+
+
     if not dry_run:
         output_dir.mkdir(parents=True, exist_ok=True)
 
