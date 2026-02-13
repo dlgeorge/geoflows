@@ -99,6 +99,7 @@ plotcache.params.rho_s = getfield_default(pcfg,'rho_s',2700.0);
 plotcache.params.g     = getfield_default(pcfg,'g',9.81);
 plotcache.params.eps_h = getfield_default(pcfg,'eps_h',1e-6);
 plotcache.params.p_atm = getfield_default(pcfg,'p_atm',0.0);
+plotcache.params.eta_0 = getfield_default(pcfg,'eta_0',0.0);
 
 % ----------------------------------------------------------------------
 % Frames directory (config-driven)
