@@ -25,7 +25,8 @@
     "rho_f": 1000.0,
     "rho_s": 2700.0,
     "g": 9.81,
-    "eps_h": 0.01
+    "eps_h": 0.01,
+    "eta_0": 0.0
   },
 
   "frames_dir": {
@@ -82,7 +83,7 @@
 },
 
 "field": {
-  "active": "sv",
+  "active": "eta",
   "presets": {
 
     "depth": {
@@ -165,6 +166,51 @@
             "label": {
                 "mode": "auto",
                 "text": "scaled excess pressure (-)",
+                "side": "outside",
+                "font_size": 18,
+                "gap_px": 16,
+                "units": "pixels",
+                "position": null,
+                "rotation": null,
+                "interpreter": "none"
+                }
+            }
+    },
+
+    "eta": {
+      "name": "eta",
+      "colormap": {
+        "mode": "discrete",
+        "cmap_ref": "cmaps.eta_bins_v1",
+        "ramp_ref": "cmaps.ramps.diverging_blue_white_red",
+        "breaks": [-10.0,-5.0,-1.0, -0.10, 0.10, 0.5, 1.0,5.0,10.0],
+        "tick_label_fmt": "%.2g"
+      },
+      "colorbar": {
+            "show": true,
+            "location": "eastoutside",
+            "width_frac": 0.015,
+            "placement": {
+                "mode": "auto",
+                "gap_to_axes_px": 24,
+                "gap_to_axes_frac": null,
+                "units": "normalized",
+                "position": null
+                },
+
+            "ticks": {
+                "side": "outside",
+                "font_size": 18
+                },
+
+            "separators": {
+                "show": true,
+                "line_width": 1.0
+                },
+
+            "label": {
+                "mode": "auto",
+                "text": "relative surface elevation",
                 "side": "outside",
                 "font_size": 18,
                 "gap_px": 16,

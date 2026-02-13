@@ -115,6 +115,60 @@ methods(Static)
         cols = cmaps.ramps.enforce_monotone_luma(cols);
     end
 
+    function cols = diverging_blue_white_red(n, anchors)
+        %CMAPS.RAMPS.DIVERGING_BLUE_WHITE_RED  n-by-3 RGB diverging ramp:
+        % blue (neg) -> white (0) -> red (pos)
+        %
+        % Usage:
+        %   cols = cmaps.ramps.diverging_blue_white_red(n);
+        %   cols = cmaps.ramps.diverging_blue_white_red(n, anchors);
+        %
+        % Inputs:
+        %   n       : number of colors (>= 3)
+        %   anchors : optional 3x3 RGB anchors [blue; white; red]
+        %
+        % Output:
+        %   cols : n-by-3 RGB in [0,1]
+        %
+        % Design:
+        % - Always includes the center white exactly once.
+        % - For odd n: symmetric counts on both sides.
+        % - For even n: one more color on the positive side.
+
+            if nargin < 1 || isempty(n)
+                error('n is required');
+            end
+            if ~isscalar(n) || n < 3 || ~isfinite(n)
+                error('n must be a scalar >= 3');
+            end
+            n = double(n);
+
+            % default anchors
+            if nargin < 2 || isempty(anchors)
+                blue  = [0.10, 0.25, 0.80];
+                white = [1.00, 1.00, 1.00];
+                red   = [0.80, 0.15, 0.15];
+            else
+                if ~isnumeric(anchors) || ~isequal(size(anchors),[3 3])
+                    error('anchors must be 3x3 RGB: [blue; white; red]');
+                end
+                blue  = anchors(1,:);
+                white = anchors(2,:);
+                red   = anchors(3,:);
+            end
+
+            % number of colors on each side of the center white
+            n_neg = floor((n-1)/2);
+            n_pos = (n-1) - n_neg;
+
+            neg = cmaps.ramps.lerp_rows(blue,  white, n_neg + 1); % includes white at end
+            pos = cmaps.ramps.lerp_rows(white, red,   n_pos + 1); % includes white at start
+
+            cols = [neg(1:end-1,:); white; pos(2:end,:)];
+            cols = cols(1:n,:); % safety
+        end
+
+
     function cols = diverging_brown_white_blue_v0(n)
         % Diverging: brown -> white -> blue, with single center white
         brown = [0.42, 0.24, 0.10];

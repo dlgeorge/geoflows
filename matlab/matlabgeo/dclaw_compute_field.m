@@ -30,6 +30,7 @@ rho_f = getfield_default(params,'rho_f',1000.0);
 rho_s = getfield_default(params,'rho_s',2700.0);
 g     = getfield_default(params,'g',9.81);
 eps_h = getfield_default(params,'eps_h',1e-3);
+eta_0 = getfield_default(params,'eta_0',0.0);
 
 % A separate epsilon for denominators in non-length units (optional)
 eps_den = getfield_default(params,'eps_den',1e-12);
@@ -59,6 +60,10 @@ hu = reshape(data(:,2),mx,my);
 hv = reshape(data(:,3),mx,my);
 hm = reshape(data(:,4),mx,my);
 p  = reshape(data(:,5),mx,my);
+h_eroded = reshape(data(:,5),mx,my);
+eta = reshape(data(:,meqn),mx,my);
+b = eta - h;
+
 
 dry = (h < eps_h) | ~isfinite(h);
 
@@ -74,6 +79,8 @@ hu2 = aug_edges(hu);
 hv2 = aug_edges(hv);
 hm2 = aug_edges(hm);
 p2  = aug_edges(p);
+eta2= aug_edges(eta);
+b2  = aug_edges(b);
 
 % derived: sv, rho (cell-centered then augmented)
 sv  = hm ./ max(h, eps_h);
@@ -120,6 +127,11 @@ switch fname
         F.Z = h2;
         F.name = "depth";
         F.source = 'convenience: h or mq=1';
+
+    case {"surface_elevation","eta"}
+        F.Z = eta2-eta_0;
+        F.name = "surface_elevation";
+        F.source = 'derived: eta-eta_0';
 
     case "velocity_norm"
         denom = max(h2, eps_h);
