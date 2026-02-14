@@ -146,8 +146,8 @@ def rename_frameindex2time(
         if out_path.is_absolute():
             output_dir = out_path.resolve()
         else:
-        # Interpret relative to current working directory (driver location)
-        output_dir = (Path.cwd() / out_path).resolve()
+            # Interpret relative to current working directory (driver location)
+            output_dir = (Path.cwd() / out_path).resolve()
 
 
     if not dry_run:
