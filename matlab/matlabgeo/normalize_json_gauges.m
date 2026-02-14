@@ -22,7 +22,9 @@ function J = normalize_json_gauges(items)
 %   - If x/y are missing, entry is treated as an OVERRIDE for an existing gauge id
 %   - build_gauges_cache decides how to merge
 
-J = struct('id',{},'x',{},'y',{},'label',{},'label_offset',{});
+%J = struct('id',{},'x',{},'y',{},'label',{},'label_offset',{});
+J = struct('id',{},'x',{},'y',{},'label',{},'label_offset',{},'show',{});
+
 
 try
     if isempty(items)
@@ -45,8 +47,16 @@ try
         if ~isstruct(it), continue; end
         if ~isfield(it,'id'), continue; end
 
-        s = struct();
+        %s = struct();
+        s = struct('id',[],'x',[],'y',[],'label',[],'label_offset',[],'show',[]);
         s.id = it.id;
+
+        % show optional (default: [])
+        if isfield(it,'show') && ~isempty(it.show)
+            s.show = logical(it.show);
+        else
+            s.show = [];
+        end
 
         % x/y optional (override-only allowed)
         if isfield(it,'x') && ~isempty(it.x)
@@ -87,6 +97,8 @@ try
     end
 
 catch
-    J = struct('id',{},'x',{},'y',{},'label',{},'label_offset',{});
+    %J = struct('id',{},'x',{},'y',{},'label',{},'label_offset',{});
+    J = struct('id',{},'x',{},'y',{},'label',{},'label_offset',{},'show',{});
+
 end
 end

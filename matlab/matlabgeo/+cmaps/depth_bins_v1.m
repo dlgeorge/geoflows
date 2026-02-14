@@ -58,7 +58,10 @@ function C = depth_bins_v1(breaks, plotcfg, fieldcfg)
     end
 
     % Resolve and call ramp function
+    %fprintf('depth_bins_v1: ramp_ref = "%s"\n', ramp_ref);
     cols = feval(char(ramp_ref), nbins);
+    %fprintf('depth_bins_v1: ramp resolved OK, first RGB = [%.3f %.3f %.3f]\n', cols(1,1), cols(1,2), cols(1,3));
+
 
     C = [zrep, cols];
 end

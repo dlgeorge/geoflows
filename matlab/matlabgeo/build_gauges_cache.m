@@ -55,7 +55,8 @@ offset_by_id = getfield_default(gcfg,'label_offsets_by_id', struct());
 %        - if same id exists, override x/y/label/label_offset if provided
 %        - if id is new, append
 
-items = struct('id',{},'x',{},'y',{},'label',{},'label_offset',{});
+%items = struct('id',{},'x',{},'y',{},'label',{},'label_offset',{});
+items = struct('id',{},'x',{},'y',{},'label',{},'label_offset',{},'show',{});
 id_index = containers.Map('KeyType','char','ValueType','double');
 
 % canonicalize id into a map key
@@ -79,9 +80,10 @@ if use_file
             it.x  = F(i).x;
             it.y  = F(i).y;
             it.label = char(string(F(i).id));   % default label = id
-            it.label_offset = [];               % defer to default/by_id later
+            it.label_offset = [];     
+            it.show = true;          % defer to default/by_id later
 
-            items(end+1) = it; %#ok<AGROW>
+            items(end+1) = it; 
             id_index(idkey(it.id)) = numel(items);
         end
     end
@@ -93,7 +95,7 @@ if use_json && isfield(gcfg,'items') && ~isempty(gcfg.items)
 
     for j = 1:numel(J)
         key = idkey(J(j).id);
-
+        %if isequal(J(j).id,14), keyboard; end
         if isKey(id_index, key)
             % override existing entry
             k = id_index(key);
@@ -109,10 +111,21 @@ if use_json && isfield(gcfg,'items') && ~isempty(gcfg.items)
                 items(k).label_offset = J(j).label_offset;
             end
 
+            %if isfield(J(j),'show')
+            %    items(k).show = logical(J(j).show);
+            %end
+
+            if isfield(J(j),'show') && ~isempty(J(j).show)
+                items(k).show = logical(J(j).show);
+            end
+
         else
             % append new item
-            items(end+1) = J(j); %#ok<AGROW>
+            items(end+1) = J(j); 
             id_index(key) = numel(items);
+            if ~isfield(J(j),'show')
+                J(j).show = true;
+            end
         end
     end
 end
@@ -130,12 +143,19 @@ G.x     = zeros(n,1);
 G.y     = zeros(n,1);
 G.dx    = zeros(n,1);
 G.dy    = zeros(n,1);
+G.show_item = true(n,1);
 
 for i = 1:n
     %G.id{i} = gauge_id_key(items(i).id);
     G.id{i} = items(i).id;
     G.x(i) = items(i).x;
     G.y(i) = items(i).y;
+
+    if isfield(items(i),'show')
+        G.show_item(i) = logical(items(i).show);
+    else
+        G.show_item(i) = true;
+    end
 
     if isfield(items(i),'label') && ~isempty(items(i).label)
         G.label{i} = char(string(items(i).label));

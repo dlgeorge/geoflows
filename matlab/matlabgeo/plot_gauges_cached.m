@@ -41,17 +41,30 @@ hold(ax,'on');
 
 n = numel(G.x);
 for i = 1:n
+
+    if isfield(G,'show_item')
+        if ~G.show_item(i)
+            continue
+        end
+    end
+
     plot3(ax, G.x(i), G.y(i), z, mi.marker, ...
         'MarkerSize', mi.size, 'Color', mi.color);
 
     plot3(ax, G.x(i), G.y(i), z, mo.marker, ...
         'MarkerSize', mo.size, 'Color', mo.color, 'LineWidth', mo.line_width);
 
-    ht = text(ax, G.x(i)+G.dx(i), G.y(i)+G.dy(i), z, G.label{i}, ...
-        'FontSize', lb.font_size, 'Color', lb.color, 'Clipping','off');
+    lbl = G.label{i};
+    if isstring(lbl), lbl = char(lbl); end
+    if ischar(lbl),   lbl = strtrim(lbl); end
 
-    if ~strcmpi(lb.background,'none')
-        set(ht,'BackgroundColor', lb.background, 'Margin', lb.margin);
+    if ~isempty(lbl)
+        ht = text(ax, G.x(i)+G.dx(i), G.y(i)+G.dy(i), z, lbl, ...
+            'FontSize', lb.font_size, 'Color', lb.color, 'Clipping','off');
+
+        if ~strcmpi(lb.background,'none')
+            set(ht,'BackgroundColor', lb.background, 'Margin', lb.margin);
+        end
     end
 end
 

@@ -115,6 +115,48 @@ methods(Static)
         cols = cmaps.ramps.enforce_monotone_luma(cols);
     end
 
+    function cols = yellow_to_purple(n,anchors)
+        %CMAPS.RAMPS.YELLOW_TO_PURPLE
+        % Sequential ramp:
+        %   white -> pale yellow -> orange -> red -> deep red -> purple
+        %
+        % Designed to:
+        %   - Avoid pink midtones
+        %   - Maintain approximately monotone luminance
+        %   - Feel natural / earthy, not neon
+        %
+        % Usage:
+        %   cols = earth_white_yellow_orange_red_purple(n)
+
+            if nargin < 1 || isempty(n)
+                error('n is required');
+            end
+            if ~isscalar(n) || ~isfinite(n) || n < 2
+                error('n must be a scalar >= 2');
+            end
+            n = double(n);
+
+            % Anchors carefully chosen:
+            % - Keep G relatively high until orange stage (avoids pink)
+            % - Only introduce purple once luminance is already low
+            anchors = [
+                0.99 0.99 0.98   % warm white
+                0.99 0.95 0.65   % pale yellow
+                0.96 0.70 0.30   % orange
+                0.82 0.30 0.15   % red
+                0.55 0.10 0.10   % deep red
+                0.35 0.05 0.45   % dark red-purple
+                0.20 0.05 0.40   % deep purple
+            ];
+
+            cols = cmaps.ramps.piecewise_lerp(anchors, n);
+
+            % Optional: enforce monotone luminance if you use that helper
+            if exist('cmaps.ramps.enforce_monotone_luma','file')
+                cols = cmaps.ramps.enforce_monotone_luma(cols);
+            end
+        end
+
     function cols = diverging_blue_white_red(n, anchors)
         %CMAPS.RAMPS.DIVERGING_BLUE_WHITE_RED  n-by-3 RGB diverging ramp:
         % blue (neg) -> white (0) -> red (pos)
