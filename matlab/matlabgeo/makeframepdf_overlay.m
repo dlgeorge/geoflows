@@ -54,20 +54,38 @@ if isempty(ax_map_src) || ~ishghandle(ax_map_src)
 end
 
 % ---- overlay figure matches pixel geometry ----
+% ---- overlay figure matches pixel geometry (EXPORT-SAFE) ----
 oldUnits = get(fig_src,'Units');
 set(fig_src,'Units','pixels');
 pos_px = get(fig_src,'Position');     % [x y w h] px
 
-fig_ov = figure('Visible','off');
-set(fig_ov,'Units','pixels','Position',pos_px);
-set(fig_ov,'Color','none');
+dpi = get(0,'ScreenPixelsPerInch');   % screen DPI used to map px -> inches
+win = pos_px(3)/dpi;
+hin = pos_px(4)/dpi;
+
+% ---- overlay figure matches pixel geometry ----
+oldUnits = get(fig_src,'Units');
+set(fig_src,'Units','pixels');
+pos_px = get(fig_src,'Position');     % [x y w h] px
 
 dpi = get(0,'ScreenPixelsPerInch');
-win = pos_px(3)/dpi;  hin = pos_px(4)/dpi;
+win = pos_px(3)/dpi;
+hin = pos_px(4)/dpi;
+
+fig_ov = figure('Visible','off');
+set(fig_ov,'Units','inches','Position',[1 1 win hin]);   % IMPORTANT
+set(fig_ov,'Color','none','InvertHardcopy','off');
+
+% Force printing/export to use full figure canvas (avoid "tight" anchoring)
 set(fig_ov,'PaperUnits','inches');
 set(fig_ov,'PaperPositionMode','manual');
 set(fig_ov,'PaperPosition',[0 0 win hin]);
 set(fig_ov,'PaperSize',[win hin]);
+
+% Critical: lock these too (prevents MATLAB from using a "tight inset" origin)
+set(fig_ov,'Resize','off');
+
+
 
 % ---- MAP axes overlay ----
 ax_map_ov = axes('Parent',fig_ov,'Units','normalized','Position',get(ax_map_src,'Position'));
@@ -220,7 +238,15 @@ end
 
 
 % ---- export ----
-print(fig_ov, [base '_txt'], '-dpdf', '-painters');
+%print(fig_ov, [base '_txt'], '-dpdf', '-painters');
+set(fig_ov,'InvertHardcopy','off');  % don't force white background on print/export
+
+out_pdf = [base '_txt.pdf'];
+exportgraphics(fig_ov, out_pdf, ...
+    'ContentType','vector', ...
+    'BackgroundColor','none', ...
+    'Padding','figure');
+
 
 close(fig_ov);
 set(fig_src,'Units',oldUnits);

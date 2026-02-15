@@ -88,7 +88,7 @@ set(fig,'PaperUnits','inches');
 set(fig,'PaperPositionMode','manual');
 set(fig,'PaperPosition',[0 0 win hin]);
 set(fig,'PaperSize',[win hin]);
-%set(fig,'InvertHardcopy','off');
+set(fig,'InvertHardcopy','off');
 
 % ---------------- export ----------------
 switch pdf_mode
@@ -143,9 +143,21 @@ switch pdf_mode
 
         % --- print BG (always restore immediately after) ---
         try
-            dbg('makeframepdf: printing _bg with -opengl ...');
-            print(fig, bgbase, '-dpdf', '-opengl');   % -> frameXXXXX_bg.pdf
-            dbg('makeframepdf: _bg print complete.');
+            dbg('makeframepdf: exportgraphics _bg ContentType=image ...');
+
+            if exist('exportgraphics','file') == 2
+                % Use same exporter family as the overlay to keep coordinate transforms consistent.
+                exportgraphics(fig, bgpdf, ...
+                    'ContentType','image', ...
+                    'BackgroundColor','white', ...   % or 'none' if you truly want transparent bg
+                    'Padding','figure');             % CRITICAL: avoid "tight" cropping/translation
+            else
+                % Fallback (should never hit in R2025b)
+                print(fig, bgbase, '-dpdf', '-opengl');
+            end
+
+dbg('makeframepdf: _bg export complete.');
+
         catch ME
             % restore before rethrow
             restore_axes_decor(ax_map, st_map);
