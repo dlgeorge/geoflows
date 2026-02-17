@@ -5,7 +5,9 @@ from pathlib import Path
 from typing import Any, Dict, List, Tuple, Union, Optional
 
 
-_RE_NP_FLOAT64 = re.compile(r"np\.float64\(\s*([+-]?(?:\d+\.?\d*|\d*\.?\d+)(?:[eE][+-]?\d+)?)\s*\)")
+_RE_NP_FLOAT64 = re.compile(
+    r"np\.float64\(\s*([+-]?(?:\d+\.?\d*|\d*\.?\d+)(?:[eE][+-]?\d+)?)\s*\)"
+)
 _RE_QUOTED_PATH = re.compile(r"'[^']*/([^'/]+)'")
 
 
@@ -15,6 +17,11 @@ def normalize_np_float64(text: str) -> str:
 
 def sanitize_quoted_paths_to_basename(text: str) -> str:
     return _RE_QUOTED_PATH.sub(r"'\1'", text)
+
+
+def keep_only_kv(kv: Dict[str, Any], keys: List[str]) -> Dict[str, Any]:
+    """Return a filtered kv dict containing only selected keys (if present)."""
+    return {k: kv[k] for k in keys if k in kv}
 
 
 def _parse_bool(tok: str) -> Optional[bool]:
@@ -172,7 +179,9 @@ def parse_qinit_dclaw_data(text: str) -> Dict[str, Any]:
                     if len(toks) >= 2:
                         file_format = int(float(toks[0]))
                         iqinit = int(float(toks[1]))
-                        qinitfiles.append({"file_format": file_format, "iqinit": iqinit, "fname": fname})
+                        qinitfiles.append(
+                            {"file_format": file_format, "iqinit": iqinit, "fname": fname}
+                        )
                     break
                 j += 1
             i = j + 1
@@ -184,7 +193,9 @@ def parse_qinit_dclaw_data(text: str) -> Dict[str, Any]:
 
 def parse_fgmax_grids_data(text: str) -> Dict[str, Any]:
     lines = [ln.rstrip() for ln in text.splitlines()]
-    kv = parse_kv_lines(lines)
+    kv_all = parse_kv_lines(lines)
+    kv = keep_only_kv(kv_all, ["num_fgmax_val", "num_fgmax_grids"])
+
     grids: List[Dict[str, Any]] = []
 
     i = 0
@@ -232,7 +243,9 @@ def parse_fgmax_grids_data(text: str) -> Dict[str, Any]:
 
 def parse_fgout_grids_data(text: str) -> Dict[str, Any]:
     lines = [ln.rstrip() for ln in text.splitlines()]
-    kv = parse_kv_lines(lines)
+    kv_all = parse_kv_lines(lines)
+    kv = keep_only_kv(kv_all, ["num_fgout_grids"])
+
     grids: List[Dict[str, Any]] = []
 
     i = 0
@@ -283,12 +296,16 @@ def parse_fgout_grids_data(text: str) -> Dict[str, Any]:
 
 def parse_flagregions_data(text: str) -> Dict[str, Any]:
     lines = [ln.rstrip() for ln in text.splitlines()]
-    kv = parse_kv_lines(lines)
+
+    kv_all = parse_kv_lines(lines)
+    kv = keep_only_kv(kv_all, ["num_flagregions"])
+
     regions: List[Dict[str, Any]] = []
 
     i = 0
     while i < len(lines):
         s = lines[i].split("#", 1)[0].strip()
+        # Match the "name" kv line, e.g.:  'Region_Domain'      =: name
         if "=:" in s and "name" in s:
             try:
                 name = parse_kv_lines([s]).get("name")
@@ -379,7 +396,18 @@ def build_fortran_data_block(
         else:
             kv = parse_kv_lines(text.splitlines())
             if omit_amr_debug_flags_in_kv and name == "amr.data":
-                for k in ["dprint","eprint","edebug","gprint","nprint","pprint","rprint","sprint","tprint","uprint"]:
+                for k in [
+                    "dprint",
+                    "eprint",
+                    "edebug",
+                    "gprint",
+                    "nprint",
+                    "pprint",
+                    "rprint",
+                    "sprint",
+                    "tprint",
+                    "uprint",
+                ]:
                     kv.pop(k, None)
             block = {"kv": kv}
 

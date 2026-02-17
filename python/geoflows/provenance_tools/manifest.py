@@ -6,6 +6,17 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 
+# Keep in sync with config.py (you can later import these from a shared module)
+from .versions import (
+    MANIFEST_VERSION,
+    SCHEMA_VERSION,
+    RUN_MANIFEST_SCHEMA_REF,
+)
+
+
+DEFAULT_SCHEMA_REF = "provenance/schemas/run_manifest.schema.json"
+
+
 def write_run_manifest_json(manifest: Dict[str, Any], out_path: Path) -> Path:
     out_path = Path(out_path)
     out_path.parent.mkdir(parents=True, exist_ok=True)
@@ -15,9 +26,9 @@ def write_run_manifest_json(manifest: Dict[str, Any], out_path: Path) -> Path:
 
 def build_run_manifest_live(
     *,
-    manifest_version: str = "1.0.0",
-    schema_version: str = "1.0.0",
-    schema_ref: str = "provenance/schemas/run_manifest.schema.json",
+    manifest_version: str = MANIFEST_VERSION,
+    schema_version: str = SCHEMA_VERSION,
+    schema_ref: str = DEFAULT_SCHEMA_REF,
     generated_tool: str = "geoflows.provenance_tools",
     start_time_local: str,
     elapsed_seconds: float,
@@ -61,9 +72,9 @@ _RE_KV_LINE = re.compile(r"^\s*([^:]+)\s*:\s*(.*)\s*$")
 def build_run_manifest_from_old_log(
     log_path: Path,
     *,
-    manifest_version: str = "1.0.0",
-    schema_version: str = "1.0.0",
-    schema_ref: str = "provenance/schemas/run_manifest.schema.json",
+    manifest_version: str = MANIFEST_VERSION,
+    schema_version: str = SCHEMA_VERSION,
+    schema_ref: str = DEFAULT_SCHEMA_REF,
     generated_tool: str = "geoflows.provenance_tools",
 ) -> Dict[str, Any]:
     text = Path(log_path).read_text()
@@ -88,12 +99,14 @@ def build_run_manifest_from_old_log(
                 return ln.strip()
         return None
 
+    # Start time
     ln = find_line("Start Time:")
     if ln:
         out["run"]["start_time_local"] = ln.split("Start Time:", 1)[1].strip()
     else:
         out["missing_fields"].append("run.start_time_local")
 
+    # Elapsed
     ln = find_line("Elapsed Time:")
     if ln:
         val = ln.split("Elapsed Time:", 1)[1].strip()
@@ -101,6 +114,7 @@ def build_run_manifest_from_old_log(
     else:
         out["missing_fields"].append("run.elapsed_seconds")
 
+    # Relative path (and app repo name)
     for ln in lines:
         if ln.strip().startswith("Relative Path (from"):
             m = re.match(r"Relative Path \(from\s+(.+?)\s+repo root\):\s*(.*)", ln.strip())
@@ -110,7 +124,7 @@ def build_run_manifest_from_old_log(
             break
 
     # Hardware block
-    hw = {}
+    hw: Dict[str, str] = {}
     in_hw = False
     for ln in lines:
         if ln.strip() == "Hardware Info:":
@@ -143,7 +157,7 @@ def build_run_manifest_from_old_log(
         out["missing_fields"].append("runtime.fortran_compiler")
 
     # Git table
-    repo_rows = []
+    repo_rows: List[Tuple[str, str, str, str]] = []
     in_git = False
     for ln in lines:
         if ln.strip() == "Git Repositories:":
@@ -224,7 +238,7 @@ def build_run_manifest_from_old_log(
     if od:
         out["run"]["output_dir"] = od
 
-    # Status
+    # Status line + infer status ("complete"/"failed") if we can
     st = None
     for i, ln in enumerate(lines):
         if ln.strip() == "Status:":
@@ -237,5 +251,10 @@ def build_run_manifest_from_old_log(
             break
     if st:
         out["run"]["status_line"] = st
+        s = st.lower()
+        if "completed successfully" in s or "heuristic check passed" in s:
+            out["run"]["status"] = "complete"
+        elif "failed" in s or "error" in s:
+            out["run"]["status"] = "failed"
 
     return out
