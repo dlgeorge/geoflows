@@ -1,0 +1,118 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "run_manifest.schema.json",
+  "title": "geoflows provenance run_manifest",
+  "type": "object",
+  "required": ["manifest_version", "schema_version", "generated", "run", "repositories", "runtime", "build", "artifacts", "missing_fields"],
+  "additionalProperties": false,
+
+  "properties": {
+    "manifest_version": { "type": "string" },
+    "schema_version": { "type": "string" },
+    "schema_ref": { "type": "string" },
+
+    "generated": {
+      "type": "object",
+      "required": ["tool", "mode"],
+      "additionalProperties": false,
+      "properties": {
+        "tool": { "type": "string" },
+        "mode": { "type": "string", "enum": ["live", "retro"] }
+      }
+    },
+
+    "run": {
+      "type": "object",
+      "required": [
+        "start_time_local",
+        "elapsed_seconds",
+        "output_dir",
+        "relative_path_from_app_repo_root",
+        "status",
+        "completion_heuristic",
+        "status_line"
+      ],
+      "additionalProperties": false,
+      "properties": {
+        "start_time_local": { "type": "string" },
+        "elapsed_seconds": { "type": "number" },
+        "output_dir": { "type": "string" },
+        "relative_path_from_app_repo_root": { "type": "string" },
+        "status": { "type": "string", "enum": ["complete", "failed"] },
+        "completion_heuristic": { "type": "string" },
+        "status_line": { "type": "string" }
+      }
+    },
+
+    "repositories": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/repo" }
+    },
+
+    "runtime": {
+      "type": "object",
+      "required": ["System", "Node", "Release", "Version", "Machine", "Processor", "fortran_compiler"],
+      "additionalProperties": false,
+      "properties": {
+        "System": { "type": "string" },
+        "Node": { "type": "string" },
+        "Release": { "type": "string" },
+        "Version": { "type": "string" },
+        "Machine": { "type": "string" },
+        "Processor": { "type": "string" },
+        "fortran_compiler": { "type": "string" }
+      }
+    },
+
+    "build": {
+      "type": "object",
+      "required": ["makefile_snapshot", "fc", "fflags", "exe", "outdir", "custom_sources", "setrun_snapshot"],
+      "additionalProperties": false,
+      "properties": {
+        "makefile_snapshot": { "type": "string" },
+        "fc": { "type": "string" },
+        "fflags": { "type": "string" },
+        "exe": { "type": "string" },
+        "outdir": { "type": "string" },
+        "custom_sources": { "type": "array", "items": { "type": "string" } },
+        "setrun_snapshot": { "type": "string" }
+      }
+    },
+
+    "artifacts": {
+      "type": "object",
+      "required": ["run_config", "make_stdout", "driver_log", "makefile_snapshot", "setrun_snapshot"],
+      "additionalProperties": false,
+      "properties": {
+        "run_config": { "type": "string" },
+        "make_stdout": { "type": "string" },
+        "driver_log": { "type": ["string", "null"] },
+        "makefile_snapshot": { "type": "string" },
+        "setrun_snapshot": { "type": "string" }
+      }
+    },
+
+    "missing_fields": {
+      "type": "array",
+      "items": { "type": "string" }
+    }
+  },
+
+  "$defs": {
+    "repo": {
+      "type": "object",
+      "required": ["name", "url", "branch", "commit"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "url": { "type": "string" },
+        "branch": { "type": "string" },
+        "commit": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{7,40}$"
+        }
+      }
+    }
+  }
+}

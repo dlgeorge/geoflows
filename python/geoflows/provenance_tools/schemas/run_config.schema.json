@@ -1,0 +1,108 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "run_config.schema.json",
+  "title": "geoflows provenance run_config",
+  "type": "object",
+  "required": ["config_version", "schema_version", "fortran_data"],
+  "additionalProperties": false,
+  "properties": {
+    "config_version": { "type": "string" },
+    "schema_version": { "type": "string" },
+
+    "schema_ref": { "type": "string" },
+
+    "fortran_data": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/datafile_block" }
+    }
+  },
+
+  "$defs": {
+    "number_or_int": { "type": "number" },
+
+    "datafile_block": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "kv": { "type": "object", "additionalProperties": true },
+
+        "grids": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/grid_block" }
+        },
+
+        "regions": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/flagregion" }
+        },
+
+        "flowgrades": {
+          "type": "array",
+          "items": {
+            "type": "array",
+            "minItems": 4,
+            "maxItems": 4,
+            "items": { "type": "number" }
+          }
+        },
+
+        "topofiles": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/topofile" }
+        },
+
+        "qinitfiles": {
+          "type": "array",
+          "items": { "$ref": "#/$defs/qinitfile" }
+        }
+      }
+    },
+
+    "grid_block": {
+      "type": "object",
+      "additionalProperties": true
+    },
+
+    "flagregion": {
+      "type": "object",
+      "required": ["name", "minlevel", "maxlevel", "t1", "t2", "spatial_region_type", "spatial_region"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "minlevel": { "type": "integer" },
+        "maxlevel": { "type": "integer" },
+        "t1": { "type": "number" },
+        "t2": { "type": "number" },
+        "spatial_region_type": { "type": "integer" },
+        "spatial_region": {
+          "type": "array",
+          "minItems": 4,
+          "maxItems": 4,
+          "items": { "type": "number" }
+        }
+      }
+    },
+
+    "topofile": {
+      "type": "object",
+      "required": ["topo_type", "fname"],
+      "additionalProperties": false,
+      "properties": {
+        "topo_type": { "type": "integer" },
+        "fname": { "type": "string" }
+      }
+    },
+
+    "qinitfile": {
+      "type": "object",
+      "required": ["file_format", "iqinit", "fname"],
+      "additionalProperties": false,
+      "properties": {
+        "file_format": { "type": "integer" },
+        "iqinit": { "type": "integer" },
+        "fname": { "type": "string" }
+      }
+    }
+  }
+}
