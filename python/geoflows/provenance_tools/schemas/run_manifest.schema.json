@@ -40,7 +40,22 @@
         "relative_path_from_app_repo_root": { "type": "string" },
         "status": { "type": "string", "enum": ["complete", "failed"] },
         "completion_heuristic": { "type": "string" },
-        "status_line": { "type": "string" }
+        "status_line": { "type": "string" },
+        "tfinal": {
+        "type": ["number", "null"],
+        "description": "Final simulation time (from claw.data tfinal)"
+      },
+      "num_output_times": {
+        "type": ["integer", "null"],
+        "description": "Number of scheduled output times (from claw.data)"
+      },
+      "warnings": {
+        "type": "array",
+        "description": "Non-fatal diagnostic warnings generated during provenance finalization",
+        "items": {
+          "type": "string"
+        }
+      }
       }
     },
 

@@ -26,9 +26,9 @@ def write_run_manifest_json(manifest: Dict[str, Any], out_path: Path) -> Path:
 
 def build_run_manifest_live(
     *,
-    manifest_version: str = MANIFEST_VERSION,
-    schema_version: str = SCHEMA_VERSION,
-    schema_ref: str = DEFAULT_SCHEMA_REF,
+    manifest_version: str = "1.0.0",
+    schema_version: str = "1.0.0",
+    schema_ref: str = "provenance/schemas/run_manifest.schema.json",
     generated_tool: str = "geoflows.provenance_tools",
     start_time_local: str,
     elapsed_seconds: float,
@@ -41,6 +41,10 @@ def build_run_manifest_live(
     runtime: Dict[str, str],
     build: Dict[str, Any],
     artifacts: Dict[str, Any],
+    # NEW:
+    tfinal: Optional[float] = None,
+    num_output_times: Optional[int] = None,
+    warnings: Optional[List[str]] = None,
 ) -> Dict[str, Any]:
     return {
         "manifest_version": manifest_version,
@@ -55,6 +59,10 @@ def build_run_manifest_live(
             "status": status,
             "completion_heuristic": completion_heuristic,
             "status_line": status_line,
+            # NEW:
+            "tfinal": tfinal,
+            "num_output_times": num_output_times,
+            "warnings": warnings or [],
         },
         "repositories": repositories,
         "runtime": runtime,
@@ -62,6 +70,7 @@ def build_run_manifest_live(
         "artifacts": artifacts,
         "missing_fields": [],
     }
+
 
 
 # ---- Retro: from simulation_log_*.txt ----
