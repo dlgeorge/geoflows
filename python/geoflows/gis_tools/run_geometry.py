@@ -9,6 +9,11 @@ import pandas as pd
 import geopandas as gpd
 from shapely.geometry import Point, box
 
+import re
+import datetime
+
+
+_RE_COMPLETE = re.compile(r"^_output_(?P<runid>.+)_COMPLETE$")
 
 # ----------------------------
 # Helpers
@@ -231,7 +236,8 @@ def build_run_geometry_layers(
 def export_run_geometry(
     run_dir: Path,
     *,
-    out_dir: Optional[Path] = None,
+    sim_root: Optional[Path] = None,
+    run_id: Optional[str] = None,
     crs: str = "EPSG:32610",
     run_config_relpath: str = "provenance/run_config.json",
     gpkg_name: str = "run_geometry.gpkg",
@@ -240,33 +246,63 @@ def export_run_geometry(
     write_json: bool = True,
 ) -> Dict[str, Path]:
     """
-    Export:
-      - one GPKG with layers
-      - optional per-layer sidecars: .geojson, .csv, .json
+    Export geometry layers into:
 
-    Returns dict of created paths (gpkg + sidecars).
+        sim_root/postproc/geometry/<run_id>/
+
+    Behavior:
+      - If run_id is provided → use it.
+      - Otherwise infer run_id from run_dir.name
+      - If sim_root not provided → use run_dir.parent
+
+    Returns dict of created file paths.
     """
-    run_dir = Path(run_dir)
 
-    # Default output location:
-    # If run_dir is an output directory (_output_*_COMPLETE), keep postproc inside it:
-    #   <run_dir>/postproc/geometry/<run_dir.name>/
-    # If you prefer simulation-level postproc, pass out_dir explicitly.
-    if out_dir is None:
-        out_dir = run_dir / "postproc" / "geometry" / run_dir.name
+    run_dir = Path(run_dir).resolve()
 
-    out_dir = Path(out_dir)
+    if not run_dir.exists():
+        raise FileNotFoundError(f"run_dir does not exist: {run_dir}")
+
+    # ----------------------------
+    # Determine run_id
+    # ----------------------------
+    if run_id is None:
+        run_id = infer_run_id_from_run_dir(run_dir)
+
+
+    # ----------------------------
+    # Determine simulation root
+    # ----------------------------
+    if sim_root is None:
+        # Assume run_dir lives inside simulation directory
+        # e.g. sim/_output_..._COMPLETE
+        sim_root = run_dir.parent
+
+    sim_root = Path(sim_root).resolve()
+
+    # ----------------------------
+    # Final output directory
+    # ----------------------------
+    out_dir = sim_root / "postproc" / "geometry" / run_id
     out_dir.mkdir(parents=True, exist_ok=True)
 
-    layers = build_run_geometry_layers(run_dir, run_config_relpath=run_config_relpath, crs=crs)
+    # ----------------------------
+    # Build geometry layers
+    # ----------------------------
+    layers = build_run_geometry_layers(
+        run_dir,
+        run_config_relpath=run_config_relpath,
+        crs=crs,
+    )
 
     created: Dict[str, Path] = {}
     gpkg_path = out_dir / gpkg_name
 
-    # Write GPKG layers (overwrite file each time for consistency)
+    # Overwrite gpkg cleanly
     if gpkg_path.exists():
         gpkg_path.unlink()
 
+    # Write layers into single GeoPackage
     for layer_name, gdf in layers.items():
         if gdf is None or gdf.empty:
             continue
@@ -274,20 +310,24 @@ def export_run_geometry(
 
     created["gpkg"] = gpkg_path
 
-    # Sidecars: one file per type, containing all features
+    # ----------------------------
+    # Sidecar exports
+    # ----------------------------
     for layer_name, gdf in layers.items():
         if gdf is None or gdf.empty:
             continue
 
+        # GeoJSON
         if write_geojson:
             p = out_dir / f"{layer_name}.geojson"
             gdf.to_file(p, driver="GeoJSON")
             created[f"{layer_name}.geojson"] = p
 
-        # CSV / JSON: attributes only, plus bbox/derived fields already present.
-        # Include WKT geometry field for convenience in “human readable” exports.
-        df = pd.DataFrame(gdf.drop(columns="geometry"))
-        df["geometry_wkt"] = gdf.geometry.apply(lambda geom: geom.wkt if geom is not None else None)
+        # CSV + JSON (attributes only)
+        df = gdf.drop(columns="geometry").copy()
+        df["geometry_wkt"] = gdf.geometry.apply(
+            lambda geom: geom.wkt if geom is not None else None
+        )
 
         if write_csv:
             p = out_dir / f"{layer_name}.csv"
@@ -300,3 +340,18 @@ def export_run_geometry(
             created[f"{layer_name}.json"] = p
 
     return created
+
+
+def infer_run_id_from_run_dir(run_dir: Path) -> str:
+    """
+    If run_dir.name matches _output_<runid>_COMPLETE -> return <runid>.
+    Else return temp_<YYYY-MM-DD>_UTC-<HHMM>.
+    """
+    name = Path(run_dir).name
+    m = _RE_COMPLETE.match(name)
+    if m:
+        return m.group("runid")
+
+    # Fallback: "temp" id with UTC date/time (HHMM)
+    now = datetime.datetime.utcnow()
+    return now.strftime("temp_%Y-%m-%d_UTC-%H%M")
