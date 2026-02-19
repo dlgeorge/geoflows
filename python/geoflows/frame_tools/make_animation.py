@@ -39,6 +39,9 @@ def make_animation(
     out: PathLike | None = None,
     pattern: str = "frame%05d.png",
     workdir: PathLike | None = None,
+    # Frame range
+    start_frame: int = 0,
+    stop_frame: Optional[int] = None,
     # GIF options
     scale: int = 1200,
     dither: str = "bayer",
@@ -72,6 +75,13 @@ def make_animation(
 
     workdir
         Directory containing frames. If None, uses current directory.
+
+    start_frame
+        First frame number in the sequence to include (default: 0).
+
+    stop_frame
+        Last frame number in the sequence to include (inclusive). If None,
+        ffmpeg will process frames until it runs out (default: None).
 
     GIF-specific
     ------------
@@ -107,6 +117,9 @@ def make_animation(
     ------
     RuntimeError
         If ffmpeg is missing or the ffmpeg command fails.
+
+    ValueError
+        If start_frame/stop_frame are invalid.
     """
     _require_ffmpeg()
 
@@ -127,6 +140,8 @@ def make_animation(
             bayer_scale=bayer_scale,
             overwrite=overwrite,
             cleanup_intermediates=cleanup_intermediates,
+            start_frame=start_frame,
+            stop_frame=stop_frame,
         )
 
     if kind == "mp4":
@@ -140,6 +155,8 @@ def make_animation(
             pix_fmt=pix_fmt,
             faststart=faststart,
             overwrite=overwrite,
+            start_frame=start_frame,
+            stop_frame=stop_frame,
         )
 
     raise ValueError(f"Unsupported kind={kind!r}. Use 'gif' or 'mp4'.")
@@ -157,6 +174,26 @@ def _run(cmd: list[str], *, cwd: Path) -> None:
         raise RuntimeError(f"ffmpeg command failed: {cmd}") from e
 
 
+def _range_args(*, start_frame: int, stop_frame: Optional[int]) -> list[str]:
+    """
+    Build ffmpeg arguments to select a range of numbered images.
+
+    Uses:
+      -start_number <start_frame>
+      -frames:v <N>   (when stop_frame is provided)
+    """
+    if start_frame < 0:
+        raise ValueError("start_frame must be >= 0")
+    if stop_frame is not None and stop_frame < start_frame:
+        raise ValueError("stop_frame must be >= start_frame (inclusive range)")
+
+    args: list[str] = ["-start_number", str(start_frame)]
+    if stop_frame is not None:
+        nframes = stop_frame - start_frame + 1
+        args += ["-frames:v", str(nframes)]
+    return args
+
+
 def _make_gif(
     *,
     fps: int,
@@ -168,9 +205,13 @@ def _make_gif(
     bayer_scale: int,
     overwrite: bool,
     cleanup_intermediates: bool,
+    start_frame: int,
+    stop_frame: Optional[int],
 ) -> Path:
     palette = workdir / "palette.png"
     yflag = "-y" if overwrite else "-n"
+
+    range_args = _range_args(start_frame=start_frame, stop_frame=stop_frame)
 
     # Match your original scaling filter behavior
     if scale == 0:
@@ -186,6 +227,7 @@ def _make_gif(
                 yflag,
                 "-framerate",
                 str(fps),
+                *range_args,
                 "-i",
                 pattern,
                 "-vf",
@@ -202,6 +244,7 @@ def _make_gif(
                 yflag,
                 "-framerate",
                 str(fps),
+                *range_args,
                 "-i",
                 pattern,
                 "-i",
@@ -230,8 +273,12 @@ def _make_mp4(
     pix_fmt: str,
     faststart: bool,
     overwrite: bool,
+    start_frame: int,
+    stop_frame: Optional[int],
 ) -> Path:
     yflag = "-y" if overwrite else "-n"
+
+    range_args = _range_args(start_frame=start_frame, stop_frame=stop_frame)
 
     # Your original filter: enforce even dimensions for H.264
     # (Some encoders require width/height divisible by 2)
@@ -242,6 +289,7 @@ def _make_mp4(
         yflag,
         "-framerate",
         str(fps),
+        *range_args,
         "-i",
         pattern,
         "-vf",
@@ -263,6 +311,7 @@ def _make_mp4(
 
     _run(cmd, cwd=workdir)
     return out
+
 
 def make_gif(
     *,
