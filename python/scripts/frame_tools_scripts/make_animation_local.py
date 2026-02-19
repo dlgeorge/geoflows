@@ -31,6 +31,11 @@ import geoflows.frame_tools as gt
 make_gif = True
 make_mp4 = True
 
+# Frame range
+start_frame = 0        # default 0
+stop_frame = None      # e.g. 499 to render frames 0..499 
+
+
 # Frames
 pattern = "frame%05d.png"
 workdir = "."              # directory containing frames (relative to this script)
@@ -82,6 +87,8 @@ created = []
 if make_gif:
     gt.make_animation(
         kind="gif",
+        start_frame=start_frame,
+        stop_frame=stop_frame,
         fps=fps,
         out=gif_out,               # absolute path
         pattern=pattern,
@@ -97,6 +104,8 @@ if make_gif:
 if make_mp4:
     gt.make_animation(
         kind="mp4",
+        start_frame=start_frame,
+        stop_frame=stop_frame,
         fps=fps,
         out=mp4_out,               # absolute path
         pattern=pattern,
