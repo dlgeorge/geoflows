@@ -8,8 +8,9 @@ import geopandas as gpd
 from .writers import gdf_from_bboxes, gdf_from_points, write_vector_products
 
 
-def _get_run_config_path(run_dir: Path) -> Path:
-    p = run_dir / "provenance" / "run_config.json"
+def _get_run_config_path(run_dir: Path, run_config_relpath: str = "provenance/run_config.json") -> Path:
+    p = run_dir / run_config_relpath
+
     if not p.is_file():
         raise FileNotFoundError(f"Missing {p}")
     return p
@@ -50,7 +51,7 @@ def export_run_geometries_from_config(
       - flagregions (boxes)
       - fgmax grids (boxes)
       - fgout grids (boxes)
-      - gauges (points)
+      - gauges (points)   [likely empty until provenance captures gauge points]
 
     Writes:
       - one GPKG with multiple layers
@@ -70,7 +71,7 @@ def export_run_geometries_from_config(
 
     written: Dict[str, Any] = {"out_dir": str(out_dir), "layers": {}}
 
-    # Build GeoDataFrames
+    # --- Build GeoDataFrames ---
     domain = gdf_from_bboxes([_domain_bbox_from_claw_kv(fdata["claw.data"]["kv"])], crs=crs)
 
     flagregions = gdf_from_bboxes(
@@ -91,11 +92,9 @@ def export_run_geometries_from_config(
 
     fgmax = gdf_from_bboxes(
         [
-            {
-                **g,
-                "xmin": g["x1"], "ymin": g["y1"], "xmax": g["x2"], "ymax": g["y2"],
-            }
+            {**g, "xmin": g["x1"], "ymin": g["y1"], "xmax": g["x2"], "ymax": g["y2"]}
             for g in (fdata.get("fgmax_grids.data", {}) or {}).get("grids", [])
+            if all(k in g for k in ("x1", "y1", "x2", "y2"))
         ],
         crs=crs,
         xmin="xmin", ymin="ymin", xmax="xmax", ymax="ymax",
@@ -103,64 +102,70 @@ def export_run_geometries_from_config(
 
     fgout = gdf_from_bboxes(
         [
-            {
-                **g,
-                "xmin": g["x1"], "ymin": g["y1"], "xmax": g["x2"], "ymax": g["y2"],
-            }
+            {**g, "xmin": g["x1"], "ymin": g["y1"], "xmax": g["x2"], "ymax": g["y2"]}
             for g in (fdata.get("fgout_grids.data", {}) or {}).get("grids", [])
+            if all(k in g for k in ("x1", "y1", "x2", "y2"))
         ],
         crs=crs,
         xmin="xmin", ymin="ymin", xmax="xmax", ymax="ymax",
     )
 
     gauges_records = []
-    # NOTE: your provenance parser currently only stores kv for gauges.data (ngauges),
-    # not the gauge list. If you want gauge points from run_config, we should extend
-    # provenance_tools.datafiles with a parse_gauges_data that returns the list.
-    # For now: no gauges unless present in cfg.
-    gauges = gdf_from_points(gauges_records, crs=crs) if gauges_records else None
+    gauges = gdf_from_points(gauges_records, crs=crs) if gauges_records else gpd.GeoDataFrame([], geometry=[], crs=crs)
 
-    # Write a single GPKG with layers
+    layers: Dict[str, gpd.GeoDataFrame] = {
+        "domain": domain,
+        "flagregions": flagregions,
+        "fgmax_grids": fgmax,
+        "fgout_grids": fgout,
+        "gauges": gauges,
+    }
+
+    # --- Write combined gpkg ---
     gpkg_path = out_dir / gpkg_name
-    domain.to_file(gpkg_path, layer="domain", driver="GPKG")
-    written["layers"]["domain"] = {"gpkg": f"{gpkg_path}::domain"}
+    if gpkg_path.exists():
+        gpkg_path.unlink()
 
-    if len(flagregions):
-        flagregions.to_file(gpkg_path, layer="flagregions", driver="GPKG")
-        written["layers"]["flagregions"] = {"gpkg": f"{gpkg_path}::flagregions"}
+    for layer_name, gdf in layers.items():
+        if gdf is None or gdf.empty:
+            continue
+        gdf.to_file(gpkg_path, layer=layer_name, driver="GPKG")
+        written["layers"][layer_name] = {"gpkg": f"{gpkg_path}::{layer_name}"}
 
-    if len(fgmax):
-        fgmax.to_file(gpkg_path, layer="fgmax_grids", driver="GPKG")
-        written["layers"]["fgmax_grids"] = {"gpkg": f"{gpkg_path}::fgmax_grids"}
+    written["gpkg"] = str(gpkg_path)
 
-    if len(fgout):
-        fgout.to_file(gpkg_path, layer="fgout_grids", driver="GPKG")
-        written["layers"]["fgout_grids"] = {"gpkg": f"{gpkg_path}::fgout_grids"}
-
-    if gauges is not None and len(gauges):
-        gauges.to_file(gpkg_path, layer="gauges", driver="GPKG")
-        written["layers"]["gauges"] = {"gpkg": f"{gpkg_path}::gauges"}
-
-    # Optional per-layer bundles
+    # --- Sidecars ---
     def bundle(layer_name: str, gdf: gpd.GeoDataFrame) -> None:
-        base = out_dir / layer_name
-        prods = write_vector_products(
-            gdf,
-            base,
-            gpkg_layer=layer_name,
-            write_gpkg=False,  # already in combined gpkg
-            write_geojson=write_geojson,
-            write_csv=write_csv,
-            write_json=write_json,
-        )
-        written["layers"][layer_name].update(prods)
+        if gdf is None or gdf.empty:
+            return
 
+        base = out_dir / layer_name
+
+        # GeoJSON
+        if write_geojson:
+            p = base.with_suffix(".geojson")
+            gdf.to_file(p, driver="GeoJSON")
+            written["layers"][layer_name]["geojson"] = str(p)
+
+        # attributes-only + geometry_wkt for human-readable csv/json
+        attrs = gdf.drop(columns="geometry", errors="ignore").copy()
+        attrs["geometry_wkt"] = gdf.geometry.apply(lambda geom: geom.wkt if geom is not None else None)
+
+        if write_csv:
+            p = base.with_suffix(".csv")
+            attrs.to_csv(p, index=False)
+            written["layers"][layer_name]["csv"] = str(p)
+
+        if write_json:
+            p = base.with_suffix(".json")
+            p.write_text(json.dumps(attrs.to_dict(orient="records"), indent=2) + "\n")
+            written["layers"][layer_name]["json"] = str(p)
+
+    # domain always bundled
     bundle("domain", domain)
-    if len(flagregions): bundle("flagregions", flagregions)
-    if len(fgmax): bundle("fgmax_grids", fgmax)
-    if len(fgout): bundle("fgout_grids", fgout)
-    if gauges is not None and len(gauges): bundle("gauges", gauges)
+    bundle("flagregions", flagregions)
+    bundle("fgmax_grids", fgmax)
+    bundle("fgout_grids", fgout)
+    bundle("gauges", gauges)
 
     return written
-
-    
