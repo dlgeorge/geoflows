@@ -4,6 +4,8 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import geopandas as gpd
+import json
+
 
 from .writers import gdf_from_bboxes, gdf_from_points, write_vector_products
 
