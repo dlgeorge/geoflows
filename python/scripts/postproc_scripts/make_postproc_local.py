@@ -189,6 +189,24 @@ def main() -> None:
         verbose=VERBOSE,
     )
 
+        # ---- fgmax ----
+    from geoflows.gis_tools.run_fgmax import run_fgmax
+
+    fgmax_dir = (paths.sim_dir / POSTPROC_BASE / "fgmax" / f"{RUN_DIR_PREFIX}{paths.runid}").resolve()
+    fgmax_dir.mkdir(parents=True, exist_ok=True)
+
+    run_fgmax(
+        run_dir=paths.output_dir,
+        out_dir=fgmax_dir,
+        run_id=paths.runid,
+        crs=CRS,               # None ok
+        compress="zstd",        # or "deflate" if you want legacy
+        zstd_level=9,
+        blocksize=256,
+        arrival_nodata=-9999.0,
+        verbose=VERBOSE,
+    )
+
     # receipt
     receipt = {
         "runid": paths.runid,
