@@ -189,7 +189,7 @@ def main() -> None:
         verbose=VERBOSE,
     )
 
-        # ---- fgmax ----
+    # ---- fgmax ----
     from geoflows.gis_tools.run_fgmax import run_fgmax
 
     fgmax_dir = (paths.sim_dir / POSTPROC_BASE / "fgmax" / f"{RUN_DIR_PREFIX}{paths.runid}").resolve()

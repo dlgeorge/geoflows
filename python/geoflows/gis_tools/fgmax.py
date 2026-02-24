@@ -404,6 +404,10 @@ def sanitize_for_float32(arr: np.ndarray, fill_val: float) -> np.ndarray:
 # Main writer: multi-band fgmax GeoTIFFs
 # --------------------------------------------------------------------------------------
 
+
+from pathlib import Path
+from typing import List, Optional, Union
+
 def make_all_fgmax_geotiffs(
     data_dir: Union[str, Path],
     out_dir: Union[str, Path] = ".",
@@ -419,17 +423,30 @@ def make_all_fgmax_geotiffs(
     zstd_level: int = 9,
     *,
     verbose: bool = True,
-) -> None:
+) -> List[Path]:
     """
     Create multi-band fgmax GeoTIFFs from fgmaxXXXX.txt files.
 
     Backward-compat:
       - compress is accepted. If you pass "deflate"/"lzw" it will use that.
       - Best default is "zstd" + predictor + tiling.
+
+    Returns
+    -------
+    written : list[pathlib.Path]
+        Paths to GeoTIFFs written.
     """
+    import datetime
+    import numpy as np
+    import rasterio
+    from rasterio.crs import CRS
+    from rasterio.transform import from_bounds
+
     data_dir = Path(data_dir)
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
+
+    written: List[Path] = []
 
     metadata_by_fgno = load_fgmax_metadata_json(json_metadata_path) if json_metadata_path else None
 
@@ -451,6 +468,7 @@ def make_all_fgmax_geotiffs(
                 print(f"[fgmax] warning: missing {txt_path}, skipping")
             continue
 
+        # fgmax text columns: x y amr b [N max vals] [N argmax times] arrival
         num_columns = 4 + 2 * num_fgmax_val + 1
         raw = read_fgmax_txt(
             txt_path,
@@ -473,7 +491,8 @@ def make_all_fgmax_geotiffs(
             vals.append(raw[:, 4 + num_fgmax_val + i].reshape(ny, nx))  # arg max times
         vals.append(arrival)  # arrival time
 
-        eta = vals[4] + B  # derived max(eta)
+        # Derived max(eta) = max(h) + B (max(h) is first max value at vals[4])
+        eta = vals[4] + B
         vals.append(eta)
 
         # Arrival sentinel mask: arrival < 0 => nodata
@@ -504,6 +523,7 @@ def make_all_fgmax_geotiffs(
             nodata=arrival_nodata,
         )
 
+        # Best defaults, then honor requested compression (backward compatible)
         profile = apply_best_tiff_creation_options(profile)
         profile = apply_requested_compression_options(
             profile,
@@ -527,14 +547,19 @@ def make_all_fgmax_geotiffs(
                 tags = create_fgmax_tag_dict(grid)
 
             tags["rundate"] = rundate
+            # write creation options to tags (nice provenance)
             for k in ["compress", "zstd_level", "predictor", "tiled", "blockxsize", "blockysize", "bigtiff"]:
                 if k in profile:
                     tags[k] = str(profile[k])
 
             dst.update_tags(**tags)
 
+        written.append(tif_path)
+
         if verbose:
             print(f"[fgmax] saved {tif_path} ({len(vals)} bands)")
+
+    return written
 
 
 # --------------------------------------------------------------------------------------
