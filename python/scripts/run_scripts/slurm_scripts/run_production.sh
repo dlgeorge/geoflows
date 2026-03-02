@@ -1,42 +1,39 @@
 #!/bin/bash
 #SBATCH -A vhp
-#SBATCH -p workq
 #SBATCH -N 1
-#SBATCH -n 1
+#SBATCH --ntasks-per-node 1
 #SBATCH -c 40
-#SBATCH -t 00:10:00
+#SBATCH -t 10:00:00
+#SBATCH --mem=0
 #SBATCH -J dclaw40-test
 #SBATCH -o slurm-%j.out
 #SBATCH -e slurm-%j.err
 
 set -euo pipefail
 
-echo "Job started: $(date)"
-echo "Job ID: ${SLURM_JOB_ID}"
-echo "Partition: ${SLURM_JOB_PARTITION}"
-echo "Node(s): ${SLURM_JOB_NODELIST}"
-echo "Running on: $(hostname)"
-echo "CPUs per task: ${SLURM_CPUS_PER_TASK}"
-
-# Clean if needed
-module purge
-module load profiles/denali
-
-# If your profile does not auto-activate conda in non-interactive shells
-conda_activate_default || true
-
-# OpenMP settings
-export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-1}
-export OMP_PLACES=cores
-export OMP_PROC_BIND=close
-
-# verification
-#export OMP_DISPLAY_ENV=TRUE
-
-# does it automatically run from the directory where you submitted the job
 cd "${SLURM_SUBMIT_DIR}"
 
-# Run 
-python run_dclaw.py
+# ---- Modules ----
+#module purge
+module load profiles/default
+module switch PrgEnv-cray PrgEnv-gnu
 
-echo "Job finished: $(date)"
+# ---- Verify python ----
+echo "Host: $(hostname)"
+echo "PWD : $(pwd)"
+echo "Modules:"
+module -t list 2>&1 || true
+echo "Python:"
+which python
+python -V
+
+# ---- OpenMP ----
+export OMP_NUM_THREADS="${SLURM_CPUS_PER_TASK:-1}"
+export OMP_DISPLAY_ENV=TRUE
+export SLURM_CPU_BIND_VERBOSE=True
+export OMP_PROCESS_BIND=True
+export OMP_PLACES=cores
+
+
+# ---- Run ----
+srun --cpu-bind=cores --hint=nomultithread python -u run_dclaw.py
