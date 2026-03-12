@@ -57,8 +57,27 @@ gset.add(point(1, 634500.0, 5378200.0, name="outlet"))
 
 ### Add many points from .csv file
 
-```python
+In addition to defining gauges directly in `setrun.py`, point gauges can also be
+loaded from a CSV file.
 
+This is convenient when many gauges are defined externally (for example from GIS
+or spreadsheets).
+
+Example usage in `setrun.py`:
+
+```python
+from geoflows.gauge_tools import GaugeSet
+
+gset = GaugeSet()
+
+gset.add_points_from_csv("input/gauges.csv")
+
+rundata.gaugedata.gauges = gset.to_clawpack_gauges()
+```
+
+### Add many points from .csv file
+
+```python
 from geoflows.gauge_tools import GaugeSet, point
 
 gset = GaugeSet()
@@ -75,9 +94,9 @@ rundata.gaugedata.gauges = gset.to_clawpack_gauges()
 
 ### csv file formats
 
-transect_id,x0,y0,x1,y1
-transect_id,name,x0,y0,x1,y1
-transect_id,name,x0,y0,x1,y1,t1,t2
+- transect_id,x0,y0,x1,y1
+- transect_id,name,x0,y0,x1,y1
+- transect_id,name,x0,y0,x1,y1,t1,t2
 
 ### add options
  ```python

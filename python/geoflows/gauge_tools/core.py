@@ -1,7 +1,4 @@
 
----
-
-```python
 """
 Core tools for defining point gauges and transects of gauges.
 
@@ -273,6 +270,89 @@ class GaugeSet:
 
         self._records.extend(new_records)
 
+    def add_points_from_csv(self, path):
+        """
+        Read point gauges from a CSV file and add them to the GaugeSet.
+
+        The CSV file must contain at least:
+
+            x,y
+
+        and one of:
+
+            fid
+            id
+            gaugeno
+
+        Optional columns:
+
+            name
+            t1
+            t2
+
+        Column order does not matter.
+
+        Example CSV:
+
+            fid,name,x,y
+            1,outlet,634500.0,5378200.0
+            2,left_bank,634520.0,5378250.0
+        """
+
+        path = Path(path)
+
+        with path.open("r", newline="") as f:
+            reader = csv.DictReader(f)
+
+            if reader.fieldnames is None:
+                raise ValueError(f"{path} has no header row")
+
+            fields = {f.strip().lower(): f for f in reader.fieldnames}
+
+            # detect gauge id column
+            id_col = None
+            for candidate in ("fid", "id", "gaugeno"):
+                if candidate in fields:
+                    id_col = fields[candidate]
+                    break
+
+            if id_col is None:
+                raise ValueError(
+                    f"{path} must contain a gauge id column: fid, id, or gaugeno"
+                )
+
+            # detect x,y
+            if "x" not in fields or "y" not in fields:
+                raise ValueError(f"{path} must contain columns x and y")
+
+            x_col = fields["x"]
+            y_col = fields["y"]
+
+            name_col = fields.get("name")
+            t1_col = fields.get("t1")
+            t2_col = fields.get("t2")
+
+            for row in reader:
+                gaugeno = int(row[id_col])
+                x = float(row[x_col])
+                y = float(row[y_col])
+
+                name = row[name_col] if name_col else None
+
+                t1 = float(row[t1_col]) if t1_col and row[t1_col] else 0.0
+                t2 = float(row[t2_col]) if t2_col and row[t2_col] else 1e10
+
+                self.add(
+                    point(
+                        gaugeno,
+                        x,
+                        y,
+                        t1=t1,
+                        t2=t2,
+                        name=name,
+                    )
+                )
+
     def add_transects_from_csv(
         self,
         path: str | Path,
@@ -282,36 +362,124 @@ class GaugeSet:
         default_t1: float = 0.0,
         default_t2: float = 1.0e10,
     ) -> None:
+        """
+        Read transects from a CSV file and add them.
+
+        Specify exactly one of `spacing` or `npts`. Each may be either:
+        - a scalar applied to all transects, or
+        - a dict keyed by transect_id.
+
+        Accepted CSV columns
+        --------------------
+        Required:
+            one of:
+                transect_id
+                fid
+                id
+
+            and either:
+                x0, y0, x1, y1
+            or:
+                x1, y1, x2, y2
+
+        Optional:
+            name, t1, t2
+
+        Notes
+        -----
+        - Column order does not matter.
+        - Header names are matched case-insensitively and with whitespace stripped.
+        - Endpoints are always included.
+        - If `spacing` is used, actual spacing may be slightly smaller.
+        - Transect gauge numbers use:
+            gaugeno = transect_id * 1000 + point_index
+        """
         if (spacing is None) == (npts is None):
             raise ValueError("Specify exactly one of spacing or npts")
 
         path = Path(path)
 
-        with path.open("r", newline="") as fobj:
+        # utf-8-sig handles Excel/QGIS BOM cleanly if present
+        with path.open("r", newline="", encoding="utf-8-sig") as fobj:
             reader = csv.DictReader(fobj)
 
-            required = {"transect_id", "x0", "y0", "x1", "y1"}
-            missing = required - set(reader.fieldnames or [])
-            if missing:
+            if reader.fieldnames is None:
+                raise ValueError(f"{path} has no header row")
+
+            # Map normalized field name -> original field name
+            fields = {f.strip().lower(): f for f in reader.fieldnames if f is not None}
+
+            # transect id column
+            transect_id_col = None
+            for candidate in ("transect_id", "fid", "id"):
+                if candidate in fields:
+                    transect_id_col = fields[candidate]
+                    break
+
+            if transect_id_col is None:
                 raise ValueError(
-                    f"CSV file is missing required columns: {sorted(missing)}"
+                    f"{path} must contain one of these id columns: "
+                    "transect_id, fid, or id"
                 )
 
-            for row in reader:
-                transect_id = int(row["transect_id"])
+            # endpoint columns: either x0,y0,x1,y1 or x1,y1,x2,y2
+            if all(k in fields for k in ("x0", "y0", "x1", "y1")):
+                p0x_col = fields["x0"]
+                p0y_col = fields["y0"]
+                p1x_col = fields["x1"]
+                p1y_col = fields["y1"]
+            elif all(k in fields for k in ("x1", "y1", "x2", "y2")):
+                p0x_col = fields["x1"]
+                p0y_col = fields["y1"]
+                p1x_col = fields["x2"]
+                p1y_col = fields["y2"]
+            else:
+                raise ValueError(
+                    f"{path} must contain either x0,y0,x1,y1 or x1,y1,x2,y2"
+                )
 
-                name = row.get("name")
-                if name is not None:
-                    name = name.strip() or None
+            name_col = fields.get("name")
+            t1_col = fields.get("t1")
+            t2_col = fields.get("t2")
 
-                row_t1 = row.get("t1")
-                row_t2 = row.get("t2")
+            for irow, row in enumerate(reader, start=2):  # header is row 1
+                # Strip whitespace from all string values
+                clean = {}
+                for k, v in row.items():
+                    if isinstance(v, str):
+                        clean[k] = v.strip()
+                    else:
+                        clean[k] = v
+
+                try:
+                    transect_id = int(clean[transect_id_col])
+                except Exception as exc:
+                    raise ValueError(
+                        f"{path}, row {irow}: could not parse transect id from "
+                        f"column {transect_id_col!r} with value {clean.get(transect_id_col)!r}"
+                    ) from exc
+
+                try:
+                    p0 = (float(clean[p0x_col]), float(clean[p0y_col]))
+                    p1 = (float(clean[p1x_col]), float(clean[p1y_col]))
+                except Exception as exc:
+                    raise ValueError(
+                        f"{path}, row {irow}: could not parse transect coordinates. "
+                        f"Using columns "
+                        f"{p0x_col!r},{p0y_col!r},{p1x_col!r},{p1y_col!r} with values "
+                        f"{clean.get(p0x_col)!r}, {clean.get(p0y_col)!r}, "
+                        f"{clean.get(p1x_col)!r}, {clean.get(p1y_col)!r}"
+                    ) from exc
+
+                name = clean.get(name_col) if name_col else None
+                if name == "":
+                    name = None
+
+                row_t1 = clean.get(t1_col) if t1_col else None
+                row_t2 = clean.get(t2_col) if t2_col else None
 
                 t1 = default_t1 if row_t1 in (None, "") else float(row_t1)
                 t2 = default_t2 if row_t2 in (None, "") else float(row_t2)
-
-                p0 = (float(row["x0"]), float(row["y0"]))
-                p1 = (float(row["x1"]), float(row["y1"]))
 
                 if spacing is not None:
                     this_spacing = _resolve_sampling_value(
