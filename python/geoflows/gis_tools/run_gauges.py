@@ -31,6 +31,11 @@ NOTES
       gaugeno = transect_id * 1000 + point_index
 - Reads transect geometry from GeoJSON or GPKG
 - Writes one discharge product file per transect
+
+- Default column indices here assume numeric gauge file columns:
+      level, time, q1, q2, q3, q4, ...
+  so defaults are:
+      time_col=1, h_col=2, hu_col=3, hv_col=4, hm_col=5
 """
 
 from __future__ import annotations
@@ -49,6 +54,12 @@ def run_gauges(
     transect_ids: Iterable[int],
     transects_path: str | Path,
     layer: str = "transects",
+    time_col: int = 1,
+    h_col: int = 2,
+    hu_col: int = 3,
+    hv_col: int = 4,
+    hm_col: int = 5,
+    hmin: float = 0.0,
     verbose: bool = True,
 ) -> None:
     """
@@ -79,6 +90,12 @@ def run_gauges(
             transects_path=transects_path,
             outfile=outfile,
             layer=layer,
+            time_col=time_col,
+            h_col=h_col,
+            hu_col=hu_col,
+            hv_col=hv_col,
+            hm_col=hm_col,
+            hmin=hmin,
         )
 
     if verbose:
