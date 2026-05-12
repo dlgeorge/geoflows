@@ -1596,12 +1596,14 @@ def esriheader(inputfile, outputfile):
     # =========================================================================================
 
 
-def topoboundary(infile,format='cell'):
+def topoboundary(infile,format='cell',order='dimension'):
     """
     simple script to return the boundary coordinates of a topofile.
     useful to quickly calculate the upper extents
     format: if 'cell' assume cell-centered file (e.g., xll = xllcorner)
             if 'node' assume node-based: (e.g. xll = xllcenter)
+    order:  if 'pointwise' return as: [x1,y1,x2,y2]
+            if 'dimension' return as dimensionwise: [x1,x2,y1,y2]
     """
     (fidin, header) = topoheaderread(infile, closefile=False)
 
@@ -1623,7 +1625,13 @@ def topoboundary(infile,format='cell'):
 
     print(("xll = %s, xur = %s, yll = %s, yur = %s" % (xll, xur, yll, yur)))
 
-    return [xll, xur, yll, yur]
+    if order=='pointwise':
+        r = [xll,yll,xur,yur]
+    elif order=='dimension':
+        r = [xll, xur, yll, yur]
+    
+
+    return r
 
 def extents2topofile(extents,cellsize,filename,nodata_value=-9999,data_value=1.0):
     """
