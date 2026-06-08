@@ -336,7 +336,7 @@ def read_fgmax_txt(
     if verbose:
         print(f"[fgmax] reading: {txt_path} (cols={num_columns}, rows={num_points})")
 
-    data = np.full((num_points, num_columns), nodata_fill, dtype=np.float64)
+    data = np.full((num_points, num_columns), nodata_fill, dtype=np.float32)
     filled = 0
     bad_lines = 0
     bad_examples = []
@@ -360,7 +360,7 @@ def read_fgmax_txt(
                 continue
 
             ok = True
-            row = np.full((num_columns,), nodata_fill, dtype=np.float64)
+            row = np.full((num_columns,), nodata_fill, dtype=np.float32)
 
             for col in range(num_columns):
                 tok = _clean_token(tokens[col])
@@ -394,6 +394,72 @@ def read_fgmax_txt(
 
     return data.astype(np.float32)
 
+def read_fgmax_maxh_arrival_txt(
+    txt_path: Union[str, Path],
+    num_points: int,
+    num_columns: int,
+    num_fgmax_val: int,
+    nodata_fill: float = -9999.0,
+    encoding: str = "utf-8",
+    errors: str = "replace",
+    sentinel_threshold: float = -1e20,
+    *,
+    verbose: bool = True,
+):
+    txt_path = Path(txt_path)
+    if verbose:
+        print(f"[fgmax] reading selected bands: {txt_path} (max(h), arrival time)")
+
+    maxh = np.full((num_points,), nodata_fill, dtype=np.float32)
+    arrival = np.full((num_points,), nodata_fill, dtype=np.float32)
+
+    maxh_col = 4
+    arrival_col = num_columns - 1
+
+    def _clean_token(tok: str) -> str:
+        tok = tok.replace("(", "").replace(")", "")
+        tok = re.sub(r"[^0-9eE\+\-\.]", "", tok)
+        return tok
+
+    filled = 0
+    bad_lines = 0
+
+    with open(txt_path, "r", encoding=encoding, errors=errors) as f:
+        for lineno, line in enumerate(f, 1):
+            if filled >= num_points:
+                break
+
+            tokens = line.strip().split()
+            if len(tokens) < num_columns:
+                bad_lines += 1
+                filled += 1
+                continue
+
+            try:
+                mh = float(_clean_token(tokens[maxh_col]))
+                at = float(_clean_token(tokens[arrival_col]))
+            except Exception:
+                bad_lines += 1
+                filled += 1
+                continue
+
+            if mh < sentinel_threshold:
+                mh = nodata_fill
+            if at < sentinel_threshold:
+                at = nodata_fill
+
+            maxh[filled] = mh
+            arrival[filled] = at
+            filled += 1
+
+    if filled < num_points:
+        bad_lines += num_points - filled
+
+    if bad_lines and verbose:
+        print(f"[fgmax] warning: {bad_lines} / {num_points} rows malformed/incomplete -> nodata")
+
+    return maxh, arrival
+
 
 def sanitize_for_float32(arr: np.ndarray, fill_val: float) -> np.ndarray:
     arr = np.where(arr < -1e20, fill_val, arr)
@@ -421,6 +487,7 @@ def make_all_fgmax_geotiffs(
     mask_min_h: bool = False,
     blocksize: int = 256,
     zstd_level: int = 9,
+    selected_band_names: Optional[List[str]] = None,
     *,
     verbose: bool = True,
 ) -> List[Path]:
@@ -470,6 +537,90 @@ def make_all_fgmax_geotiffs(
 
         # fgmax text columns: x y amr b [N max vals] [N argmax times] arrival
         num_columns = 4 + 2 * num_fgmax_val + 1
+        if selected_band_names is not None:
+            if set(selected_band_names) != {"max(h)", "arrival time"}:
+                raise NotImplementedError(
+                    "selected_band_names currently only supports ['max(h)', 'arrival time']"
+                )
+
+            maxh_1d, arrival_1d = read_fgmax_maxh_arrival_txt(
+                txt_path,
+                num_points,
+                num_columns,
+                num_fgmax_val,
+                nodata_fill=arrival_nodata,
+                verbose=verbose,
+            )
+
+            maxh = maxh_1d.reshape(ny, nx)
+            arrival = arrival_1d.reshape(ny, nx)
+
+            arrival = np.where(arrival < 0, arrival_nodata, arrival)
+
+            vals = [
+                np.flipud(maxh),
+                np.flipud(arrival),
+            ]
+            out_band_names = ["max(h)", "arrival time"]
+
+            if mask_by_wetness:
+                wet = vals[0] > 0
+                vals = [
+                    np.where(wet, vals[0], arrival_nodata),
+                    np.where(wet, vals[1], arrival_nodata),
+                ]
+
+            transform = from_bounds(grid["x1"], grid["y1"], grid["x2"], grid["y2"], nx, ny)
+
+            profile = dict(
+                driver="GTiff",
+                height=ny,
+                width=nx,
+                count=len(vals),
+                dtype="float32",
+                crs=CRS.from_string(output_crs),
+                transform=transform,
+                nodata=arrival_nodata,
+            )
+
+            profile = apply_best_tiff_creation_options(profile)
+            profile = apply_requested_compression_options(
+                profile,
+                compress=compress,
+                zstd_level=zstd_level,
+                blocksize=blocksize,
+            )
+
+            tif_name = f"fgmax{fgno:04d}_{rundate}.tif" if rundate else f"fgmax{fgno:04d}.tif"
+            tif_path = out_dir / tif_name
+
+            with rasterio.open(tif_path, "w", **profile) as dst:
+                for bi, arr in enumerate(vals, start=1):
+                    arr2 = sanitize_for_float32(arr, arrival_nodata).astype(np.float32, copy=False)
+                    dst.write(arr2, bi)
+                    dst.set_band_description(bi, out_band_names[bi - 1])
+
+                if metadata_by_fgno and fgno in metadata_by_fgno:
+                    tags = {k: str(v) for k, v in metadata_by_fgno[fgno].items()}
+                else:
+                    tags = create_fgmax_tag_dict(grid)
+
+                tags["rundate"] = rundate
+                tags["selected_bands_only"] = "true"
+
+                for k in ["compress", "zstd_level", "predictor", "tiled", "blockxsize", "blockysize", "bigtiff"]:
+                    if k in profile:
+                        tags[k] = str(profile[k])
+
+                dst.update_tags(**tags)
+
+            written.append(tif_path)
+
+            if verbose:
+                print(f"[fgmax] saved {tif_path} ({len(vals)} selected bands)")
+
+            continue
+
         raw = read_fgmax_txt(
             txt_path,
             num_points,

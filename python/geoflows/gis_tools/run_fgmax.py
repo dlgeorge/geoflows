@@ -136,6 +136,7 @@ def run_fgmax(
     split_dir_by_fgno: bool = True,
     include_band_index: bool = True,
     # NEW: export only selected named bands to explicit directories
+    selected_band_names: Optional[list[str]] = None,
     export_named_bands: Optional[Mapping[str, Union[str, Path]]] = None,
 ) -> None:
     """
@@ -194,6 +195,7 @@ def run_fgmax(
         mask_min_h=mask_min_h,
         blocksize=blocksize,
         zstd_level=zstd_level,
+        selected_band_names=selected_band_names,
         verbose=verbose,
     )
 
@@ -215,7 +217,7 @@ def run_fgmax(
                 verbose=verbose,
             )
 
-    if export_named_bands:
+    if export_named_bands and selected_band_names is None:
         for tif_path in written:
             fgno_stem = tif_path.stem.split("_", 1)[0]  # fgmax0000
 
