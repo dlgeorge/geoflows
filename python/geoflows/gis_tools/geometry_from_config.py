@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional
 
 import geopandas as gpd
 import json
+import math
 
-
-from .writers import gdf_from_bboxes, gdf_from_points, write_vector_products
+from shapely.geometry import LineString
+from .writers import gdf_from_bboxes, gdf_from_points
 
 
 def _get_run_config_path(run_dir: Path, run_config_relpath: str = "provenance/run_config.json") -> Path:
@@ -19,7 +20,6 @@ def _get_run_config_path(run_dir: Path, run_config_relpath: str = "provenance/ru
 
 
 def _load_json(path: Path) -> Dict[str, Any]:
-    import json
     return json.loads(path.read_text())
 
 
@@ -37,6 +37,168 @@ def _domain_bbox_from_claw_kv(claw_kv: Dict[str, Any]) -> Dict[str, Any]:
     }
 
 
+TRANSECT_GAUGE_BASE = 1000
+
+
+def _classify_gauge_records(
+    raw_gauges: List[Dict[str, Any]],
+) -> List[Dict[str, Any]]:
+    """
+    Classify gauges using the geoflows transect numbering convention:
+
+        gaugeno = transect_id * 1000 + point_index
+
+    Ordinary point gauges are assumed to have gaugeno < 1000.
+    """
+    records: List[Dict[str, Any]] = []
+
+    for row in raw_gauges:
+        gaugeno = int(row["gaugeno"])
+
+        record: Dict[str, Any] = {
+            "gaugeno": gaugeno,
+            "x": float(row["x"]),
+            "y": float(row["y"]),
+            "t1": float(row.get("t1", 0.0)),
+            "t2": float(row.get("t2", 1.0e10)),
+        }
+
+        if gaugeno >= TRANSECT_GAUGE_BASE:
+            record.update(
+                {
+                    "kind": "transect_point",
+                    "transect_id": gaugeno // TRANSECT_GAUGE_BASE,
+                    "point_index": gaugeno % TRANSECT_GAUGE_BASE,
+                }
+            )
+        else:
+            record.update(
+                {
+                    "kind": "point",
+                    "transect_id": None,
+                    "point_index": None,
+                }
+            )
+
+        records.append(record)
+
+    return records
+
+
+def _gdf_from_transect_gauges(
+    gauge_records: List[Dict[str, Any]],
+    *,
+    crs: str,
+) -> gpd.GeoDataFrame:
+    """
+    Reconstruct transect LineStrings from ordered transect gauge points.
+    """
+    grouped: Dict[int, List[Dict[str, Any]]] = {}
+
+    for record in gauge_records:
+        transect_id = record.get("transect_id")
+
+        if transect_id is None:
+            continue
+
+        grouped.setdefault(int(transect_id), []).append(record)
+
+    rows: List[Dict[str, Any]] = []
+
+    for transect_id in sorted(grouped):
+        points = sorted(
+            grouped[transect_id],
+            key=lambda record: int(record["point_index"]),
+        )
+
+        point_indices = [
+            int(record["point_index"])
+            for record in points
+        ]
+
+        expected = list(
+            range(
+                point_indices[0],
+                point_indices[0] + len(point_indices),
+            )
+        )
+
+        if point_indices != expected:
+            raise ValueError(
+                f"Transect {transect_id} has noncontiguous point indices: "
+                f"{point_indices[:10]}"
+                f"{'...' if len(point_indices) > 10 else ''}"
+            )
+
+        coordinates = [
+            (float(record["x"]), float(record["y"]))
+            for record in points
+        ]
+
+        if len(coordinates) < 2:
+            # A single point cannot form a LineString.
+            continue
+
+        x0, y0 = coordinates[0]
+        x1, y1 = coordinates[-1]
+
+        line = LineString(coordinates)
+        length = float(line.length)
+
+        dx = x1 - x0
+        dy = y1 - y0
+        endpoint_distance = math.hypot(dx, dy)
+
+        if endpoint_distance > 0.0:
+            tx = dx / endpoint_distance
+            ty = dy / endpoint_distance
+            nx = -ty
+            ny = tx
+        else:
+            tx = 0.0
+            ty = 0.0
+            nx = 0.0
+            ny = 0.0
+
+        spacing = length / (len(coordinates) - 1)
+
+        rows.append(
+            {
+                "transect_id": transect_id,
+                "npts": len(points),
+                "first_gaugeno": int(points[0]["gaugeno"]),
+                "last_gaugeno": int(points[-1]["gaugeno"]),
+                "first_point_index": point_indices[0],
+                "last_point_index": point_indices[-1],
+                "t1": min(float(record["t1"]) for record in points),
+                "t2": max(float(record["t2"]) for record in points),
+                "x0": x0,
+                "y0": y0,
+                "x1": x1,
+                "y1": y1,
+                "length": length,
+                "spacing": spacing,
+                "tx": tx,
+                "ty": ty,
+                "nx": nx,
+                "ny": ny,
+                "geometry": line,
+            }
+        )
+
+    if not rows:
+        return gpd.GeoDataFrame(
+            [],
+            geometry=[],
+            crs=crs,
+        )
+
+    return gpd.GeoDataFrame(
+        rows,
+        geometry="geometry",
+        crs=crs,
+    )
+
 def export_run_geometries_from_config(
     run_dir: Path | str,
     *,
@@ -53,7 +215,8 @@ def export_run_geometries_from_config(
       - flagregions (boxes)
       - fgmax grids (boxes)
       - fgout grids (boxes)
-      - gauges (points)   [likely empty until provenance captures gauge points]
+      - gauges (points)  
+      - transects (lines reconstructed from transect gauge points)
 
     Writes:
       - one GPKG with multiple layers
@@ -64,7 +227,7 @@ def export_run_geometries_from_config(
     run_dir = Path(run_dir)
 
     if out_dir is None:
-        out_dir = run_dir / "provenance" / "gis"
+        out_dir = run_dir / "geometry"
     out_dir = Path(out_dir)
     out_dir.mkdir(parents=True, exist_ok=True)
 
@@ -112,8 +275,22 @@ def export_run_geometries_from_config(
         xmin="xmin", ymin="ymin", xmax="xmax", ymax="ymax",
     )
 
-    gauges_records = []
-    gauges = gdf_from_points(gauges_records, crs=crs) if gauges_records else gpd.GeoDataFrame([], geometry=[], crs=crs)
+    raw_gauges = (
+        (fdata.get("gauges.data", {}) or {}).get("gauges", [])
+    )
+
+    gauges_records = _classify_gauge_records(raw_gauges)
+
+    gauges = (
+        gdf_from_points(gauges_records, crs=crs)
+        if gauges_records
+        else gpd.GeoDataFrame([], geometry=[], crs=crs)
+    )
+
+    transects = _gdf_from_transect_gauges(
+        gauges_records,
+        crs=crs,
+    )
 
     layers: Dict[str, gpd.GeoDataFrame] = {
         "domain": domain,
@@ -121,6 +298,7 @@ def export_run_geometries_from_config(
         "fgmax_grids": fgmax,
         "fgout_grids": fgout,
         "gauges": gauges,
+        "transects": transects,
     }
 
     # --- Write combined gpkg ---
@@ -169,5 +347,6 @@ def export_run_geometries_from_config(
     bundle("fgmax_grids", fgmax)
     bundle("fgout_grids", fgout)
     bundle("gauges", gauges)
+    bundle("transects", transects)
 
     return written
