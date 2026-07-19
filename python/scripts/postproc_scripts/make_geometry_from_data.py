@@ -2,8 +2,8 @@
 """
 make_geometry_from_data.py
 
-Create GIS geometry layers from D-Claw/GeoClaw configuration .data files
-located in the current simulation directory.
+Create preprocessing geometry layers directly from D-Claw/GeoClaw
+configuration .data files located in the current simulation directory.
 
 Place this script next to files such as:
 
@@ -16,12 +16,14 @@ and run:
 
     python make_geometry_from_data.py
 
-The script reads configuration files from the current working directory,
-so geometry can be generated before a simulation has been run.
+The script reads configuration files directly from the current working
+directory, so geometry can be inspected before a simulation has been run
+or manually created after a run. (Alternatively for post-run processing, see 
+make_postproc_all.py.)
 
 Outputs are written to:
 
-    gis/
+    data_geometry/
         run_geometry.gpkg
         per-layer GeoJSON, CSV, and JSON files, depending on FORMATS
 
@@ -50,7 +52,7 @@ from typing import Optional, Set
 DATA_DIR: Optional[Path] = None
 
 # Output directory, relative to DATA_DIR unless an absolute path is given.
-OUTPUT_DIR = Path("gis")
+OUTPUT_DIR = Path("data_geometry")
 
 # Coordinate reference system assigned to generated GIS layers.
 #
