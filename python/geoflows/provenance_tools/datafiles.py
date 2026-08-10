@@ -360,6 +360,94 @@ def parse_flowgrades_data(text: str) -> Dict[str, Any]:
 
     return {"kv": kv, "flowgrades": flowgrades}
 
+def parse_gauges_data(text: str) -> Dict[str, Any]:
+    """
+    Parse gauges.data.
+
+    Expected gauge rows have the form:
+
+        gaugeno x y t1 t2
+
+    The parser finds the ngauges line and reads exactly that many
+    gauge records, ignoring later gauge-related settings.
+    """
+    lines = [ln.rstrip() for ln in text.splitlines()]
+
+    kv_all = parse_kv_lines(lines)
+    kv = keep_only_kv(kv_all, ["ngauges"])
+
+    ngauges = int(kv.get("ngauges", 0))
+    gauges: List[Dict[str, Any]] = []
+
+    start_index: Optional[int] = None
+
+    for i, line in enumerate(lines):
+        code = line.split("#", 1)[0].strip()
+
+        if "=:" not in code:
+            continue
+
+        parsed = parse_kv_lines([code])
+
+        if "ngauges" in parsed:
+            start_index = i + 1
+            break
+
+    if start_index is None:
+        if ngauges == 0:
+            return {
+                "kv": kv,
+                "gauges": gauges,
+            }
+
+        raise ValueError(
+            "gauges.data contains ngauges, but the ngauges line "
+            "could not be located"
+        )
+
+    for line in lines[start_index:]:
+        if len(gauges) >= ngauges:
+            break
+
+        code = line.split("#", 1)[0].strip()
+
+        if not code:
+            continue
+
+        fields = code.split()
+
+        if len(fields) < 5:
+            continue
+
+        try:
+            gaugeno = int(fields[0])
+            x = float(fields[1])
+            y = float(fields[2])
+            t1 = float(fields[3])
+            t2 = float(fields[4])
+        except ValueError:
+            continue
+
+        gauges.append(
+            {
+                "gaugeno": gaugeno,
+                "x": x,
+                "y": y,
+                "t1": t1,
+                "t2": t2,
+            }
+        )
+
+    if len(gauges) != ngauges:
+        raise ValueError(
+            "Could not parse the expected number of gauges from gauges.data: "
+            f"expected {ngauges}, parsed {len(gauges)}"
+        )
+
+    return {
+        "kv": kv,
+        "gauges": gauges,
+    }
 
 _SPECIAL_PARSERS = {
     "topo.data": parse_topo_data,
@@ -368,6 +456,7 @@ _SPECIAL_PARSERS = {
     "fgout_grids.data": parse_fgout_grids_data,
     "flagregions.data": parse_flagregions_data,
     "flowgrades.data": parse_flowgrades_data,
+    "gauges.data": parse_gauges_data,
 }
 
 
