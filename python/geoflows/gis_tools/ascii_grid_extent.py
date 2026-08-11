@@ -11,7 +11,7 @@ The ASCII grid header is expected to contain:
     nrows
     xllcorner or xllcenter
     yllcorner or yllcenter
-    cellsize
+    cellsize or cell
     NODATA_value   # optional for this utility
 
 Examples
@@ -104,6 +104,9 @@ def read_ascii_grid_header(path: str | Path) -> dict[str, float]:
                 header[key] = int(value)
             else:
                 header[key] = float(value)
+
+    if "cellsize" not in header and "cell" in header:
+        header["cellsize"] = header["cell"]
 
     required = {"ncols", "nrows", "cellsize"}
     missing = required - header.keys()
