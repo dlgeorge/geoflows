@@ -353,6 +353,293 @@ class GaugeSet:
                     )
                 )
 
+    def add_points_from_gpkg(
+        self,
+        path: str | Path,
+        *,
+        layer: str = "gaugepoints",
+        default_t1: float = 0.0,
+        default_t2: float = 1.0e10,
+    ) -> None:
+        """
+        Read point gauges directly from a GeoPackage layer and add them.
+
+        The GeoPackage geometry is authoritative: x/y are read from each
+        Point geometry rather than from coordinate attributes.
+
+        Required attribute
+        ------------------
+        One of:
+            gaugeno
+            fid
+            id
+
+        Optional attributes
+        -------------------
+            name, t1, t2
+        """
+        try:
+            import geopandas as gpd
+        except ImportError as exc:
+            raise ImportError(
+                "add_points_from_gpkg requires geopandas"
+            ) from exc
+
+        path = Path(path)
+        gdf = gpd.read_file(path, layer=layer)
+
+        if gdf.empty:
+            raise ValueError(f"No features found in {path}, layer={layer!r}")
+
+        fields = {str(col).strip().lower(): col for col in gdf.columns}
+
+        id_col = None
+        for candidate in ("gaugeno", "fid", "id"):
+            if candidate in fields:
+                id_col = fields[candidate]
+                break
+
+        if id_col is None:
+            raise ValueError(
+                f"{path}, layer={layer!r} must contain one of these gauge "
+                "number columns: gaugeno, fid, or id"
+            )
+
+        name_col = fields.get("name")
+        t1_col = fields.get("t1")
+        t2_col = fields.get("t2")
+
+        seen_ids: set[int] = set()
+
+        for irow, row in gdf.iterrows():
+            try:
+                gaugeno = int(row[id_col])
+            except Exception as exc:
+                raise ValueError(
+                    f"{path}, layer={layer!r}, feature {irow}: "
+                    f"could not parse gauge number from {id_col!r}"
+                ) from exc
+
+            if gaugeno in seen_ids:
+                raise ValueError(
+                    f"Duplicate gaugeno={gaugeno} in {path}, layer={layer!r}"
+                )
+            seen_ids.add(gaugeno)
+
+            geom = row.geometry
+            if geom is None or geom.is_empty:
+                raise ValueError(
+                    f"{path}, layer={layer!r}, gaugeno={gaugeno}: "
+                    "geometry is empty"
+                )
+
+            if geom.geom_type != "Point":
+                raise ValueError(
+                    f"{path}, layer={layer!r}, gaugeno={gaugeno}: "
+                    f"expected Point geometry, got {geom.geom_type}"
+                )
+
+            name = None
+            if name_col is not None:
+                value = row[name_col]
+                if value is not None and str(value).strip() not in ("", "nan"):
+                    name = str(value).strip()
+
+            row_t1 = row[t1_col] if t1_col is not None else None
+            row_t2 = row[t2_col] if t2_col is not None else None
+
+            t1 = (
+                default_t1
+                if row_t1 is None or str(row_t1).strip() in ("", "nan")
+                else float(row_t1)
+            )
+            t2 = (
+                default_t2
+                if row_t2 is None or str(row_t2).strip() in ("", "nan")
+                else float(row_t2)
+            )
+
+            self.add(
+                point(
+                    gaugeno,
+                    float(geom.x),
+                    float(geom.y),
+                    t1=t1,
+                    t2=t2,
+                    name=name,
+                )
+            )
+
+    def add_transects_from_gpkg(
+        self,
+        path: str | Path,
+        *,
+        layer: str = "transects",
+        spacing: float | dict[int, float] | None = None,
+        npts: int | dict[int, int] | None = None,
+        default_t1: float = 0.0,
+        default_t2: float = 1.0e10,
+    ) -> None:
+        """
+        Read transects directly from a GeoPackage line layer and add them.
+
+        The GeoPackage is treated as the canonical transect definition:
+        endpoint coordinates are read from the LineString geometry, not from
+        any x0/y0/x1/y1 or x1/y1/x2/y2 attribute columns.
+
+        Specify exactly one of `spacing` or `npts`. Each may be either:
+        - a scalar applied to all transects, or
+        - a dict keyed by transect_id.
+
+        Required attribute
+        ------------------
+        One of:
+            transect_id
+            fid
+            id
+
+        Optional attributes
+        -------------------
+            name, t1, t2
+
+        Geometry
+        --------
+        Each feature must be a LineString with exactly two vertices. The
+        first and last vertices define p0 and p1, so line direction matters.
+
+        Notes
+        -----
+        - Endpoints are always included.
+        - If `spacing` is used, actual spacing may be slightly smaller.
+        - Transect gauge numbers use:
+            gaugeno = transect_id * 1000 + point_index
+        """
+        if (spacing is None) == (npts is None):
+            raise ValueError("Specify exactly one of spacing or npts")
+
+        try:
+            import geopandas as gpd
+        except ImportError as exc:
+            raise ImportError(
+                "add_transects_from_gpkg requires geopandas"
+            ) from exc
+
+        path = Path(path)
+        gdf = gpd.read_file(path, layer=layer)
+
+        if gdf.empty:
+            raise ValueError(f"No features found in {path}, layer={layer!r}")
+
+        # Attribute lookup is case-insensitive.
+        fields = {str(col).strip().lower(): col for col in gdf.columns}
+
+        transect_id_col = None
+        for candidate in ("transect_id", "fid", "id"):
+            if candidate in fields:
+                transect_id_col = fields[candidate]
+                break
+
+        if transect_id_col is None:
+            raise ValueError(
+                f"{path}, layer={layer!r} must contain one of these id "
+                "columns: transect_id, fid, or id"
+            )
+
+        name_col = fields.get("name")
+        t1_col = fields.get("t1")
+        t2_col = fields.get("t2")
+
+        seen_ids: set[int] = set()
+
+        for irow, row in gdf.iterrows():
+            try:
+                transect_id = int(row[transect_id_col])
+            except Exception as exc:
+                raise ValueError(
+                    f"{path}, layer={layer!r}, feature {irow}: could not "
+                    f"parse transect id from {transect_id_col!r}"
+                ) from exc
+
+            if transect_id in seen_ids:
+                raise ValueError(
+                    f"Duplicate transect_id={transect_id} in "
+                    f"{path}, layer={layer!r}"
+                )
+            seen_ids.add(transect_id)
+
+            geom = row.geometry
+            if geom is None or geom.is_empty:
+                raise ValueError(
+                    f"{path}, layer={layer!r}, transect_id={transect_id}: "
+                    "geometry is empty"
+                )
+            if geom.geom_type != "LineString":
+                raise ValueError(
+                    f"{path}, layer={layer!r}, transect_id={transect_id}: "
+                    f"expected LineString geometry, got {geom.geom_type}"
+                )
+
+            coords = list(geom.coords)
+            if len(coords) != 2:
+                raise ValueError(
+                    f"{path}, layer={layer!r}, transect_id={transect_id}: "
+                    f"expected exactly 2 LineString vertices, found {len(coords)}"
+                )
+
+            p0 = (float(coords[0][0]), float(coords[0][1]))
+            p1 = (float(coords[1][0]), float(coords[1][1]))
+
+            name = None
+            if name_col is not None:
+                value = row[name_col]
+                if value is not None and str(value).strip() not in ("", "nan"):
+                    name = str(value).strip()
+
+            row_t1 = row[t1_col] if t1_col is not None else None
+            row_t2 = row[t2_col] if t2_col is not None else None
+
+            t1 = (
+                default_t1
+                if row_t1 is None or str(row_t1).strip() in ("", "nan")
+                else float(row_t1)
+            )
+            t2 = (
+                default_t2
+                if row_t2 is None or str(row_t2).strip() in ("", "nan")
+                else float(row_t2)
+            )
+
+            if spacing is not None:
+                this_spacing = _resolve_sampling_value(
+                    spacing, transect_id, "spacing"
+                )
+                spec = _TransectSpec(
+                    transect_id=transect_id,
+                    p0=p0,
+                    p1=p1,
+                    spacing=float(this_spacing),
+                    t1=t1,
+                    t2=t2,
+                    name=name,
+                    source=f"gpkg:{path}:{layer}",
+                )
+            else:
+                this_npts = _resolve_sampling_value(
+                    npts, transect_id, "npts"
+                )
+                spec = _TransectSpec(
+                    transect_id=transect_id,
+                    p0=p0,
+                    p1=p1,
+                    npts=int(this_npts),
+                    t1=t1,
+                    t2=t2,
+                    name=name,
+                    source=f"gpkg:{path}:{layer}",
+                )
+
+            self.add(spec)
+
     def add_transects_from_csv(
         self,
         path: str | Path,
