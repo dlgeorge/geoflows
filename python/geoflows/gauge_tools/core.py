@@ -386,7 +386,16 @@ class GaugeSet:
             ) from exc
 
         path = Path(path)
-        gdf = gpd.read_file(path, layer=layer)
+
+        # Preserve the underlying GeoPackage feature IDs when possible.
+        # This supports legacy gauge layers where the gauge number was the
+        # GeoPackage FID rather than a separate attribute column.
+        try:
+            gdf = gpd.read_file(path, layer=layer, fid_as_index=True)
+            fid_from_index = True
+        except (TypeError, ValueError):
+            gdf = gpd.read_file(path, layer=layer)
+            fid_from_index = False
 
         if gdf.empty:
             raise ValueError(f"No features found in {path}, layer={layer!r}")
@@ -399,10 +408,10 @@ class GaugeSet:
                 id_col = fields[candidate]
                 break
 
-        if id_col is None:
+        if id_col is None and not fid_from_index:
             raise ValueError(
                 f"{path}, layer={layer!r} must contain one of these gauge "
-                "number columns: gaugeno, fid, or id"
+                "number columns: gaugeno, fid, or id, or expose GeoPackage FIDs"
             )
 
         name_col = fields.get("name")
@@ -413,11 +422,15 @@ class GaugeSet:
 
         for irow, row in gdf.iterrows():
             try:
-                gaugeno = int(row[id_col])
+                if id_col is not None:
+                    gaugeno = int(row[id_col])
+                else:
+                    gaugeno = int(irow)
             except Exception as exc:
+                source = id_col if id_col is not None else "GeoPackage FID"
                 raise ValueError(
                     f"{path}, layer={layer!r}, feature {irow}: "
-                    f"could not parse gauge number from {id_col!r}"
+                    f"could not parse gauge number from {source!r}"
                 ) from exc
 
             if gaugeno in seen_ids:
