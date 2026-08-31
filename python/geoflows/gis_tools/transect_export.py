@@ -11,7 +11,7 @@ Expected GeoPackage
 -------------------
 Each feature represents one transect and must have:
 
-    geometry      LineString with exactly two vertices
+    geometry      LineString with two or more vertices
     transect_id   unique integer identifier
 
 Optional:
@@ -24,11 +24,12 @@ CSV output
 ----------
 Writes:
 
-    transect_id,name,x1,y1,x2,y2
+    transect_id,name,nvertices,length,x1,y1,x2,y2
 
 If t1 and/or t2 are present in the GeoPackage, they are also written.
 
-The first and second LineString vertices are written as (x1,y1) and (x2,y2).
+The first and last LineString vertices are written as (x1,y1) and (x2,y2).
+The derived nvertices and length fields summarize the canonical geometry.
 Thus line direction is preserved.
 
 Examples
@@ -69,7 +70,7 @@ def export_transects_csv(
     *,
     layer: str = "transects",
 ) -> Path:
-    """Export two-point transect LineStrings from GeoPackage to CSV."""
+    """Export canonical transect LineStrings from GeoPackage to inspection CSV."""
     infile = Path(infile)
 
     if infile.suffix.lower() != ".gpkg":
@@ -133,9 +134,9 @@ def export_transects_csv(
             )
 
         coords = list(geom.coords)
-        if len(coords) != 2:
+        if len(coords) < 2:
             raise ValueError(
-                f"transect_id={transect_id}: expected exactly 2 vertices, "
+                f"transect_id={transect_id}: expected at least 2 vertices, "
                 f"found {len(coords)}"
             )
 
@@ -148,10 +149,12 @@ def export_transects_csv(
         rec = {
             "transect_id": transect_id,
             "name": name,
+            "nvertices": len(coords),
+            "length": float(geom.length),
             "x1": float(coords[0][0]),
             "y1": float(coords[0][1]),
-            "x2": float(coords[1][0]),
-            "y2": float(coords[1][1]),
+            "x2": float(coords[-1][0]),
+            "y2": float(coords[-1][1]),
         }
 
         if t1_col is not None:
@@ -168,7 +171,7 @@ def export_transects_csv(
 
     records.sort(key=lambda rec: rec["transect_id"])
 
-    fieldnames = ["transect_id", "name", "x1", "y1", "x2", "y2"]
+    fieldnames = ["transect_id", "name", "nvertices", "length", "x1", "y1", "x2", "y2"]
     if t1_col is not None:
         fieldnames.append("t1")
     if t2_col is not None:
@@ -186,6 +189,8 @@ def export_transects_csv(
             out = {
                 "transect_id": rec["transect_id"],
                 "name": rec["name"],
+                "nvertices": rec["nvertices"],
+                "length": f"{rec['length']:.16g}",
                 "x1": f"{rec['x1']:.16g}",
                 "y1": f"{rec['y1']:.16g}",
                 "x2": f"{rec['x2']:.16g}",
@@ -205,7 +210,7 @@ def export_transects_csv(
 def main() -> None:
     parser = argparse.ArgumentParser(
         description=(
-            "Export a canonical two-point transect GeoPackage layer "
+            "Export a canonical transect GeoPackage layer "
             "to a human-readable CSV companion file."
         )
     )

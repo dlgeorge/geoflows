@@ -38,8 +38,8 @@ For each gauge on a transect, this script computes
 
     qn = hu * nx + hv * ny
 
-where (nx, ny) is the unit normal of the transect, oriented according to the
-transect direction from p0 to p1.
+where (nx, ny) is the unit normal of the LineString segment containing the
+integration interval. Each segment normal follows the oriented LineString.
 
 It also computes solid discharge density using hm = q(4):
 
@@ -119,21 +119,72 @@ GAUGE_FILE_RE = re.compile(r"gauge(\d+)\.txt$")
 
 
 @dataclass
-class TransectGeometry:
-    transect_id: int
-    name: str | None
-    x0: float
-    y0: float
-    x1: float
-    y1: float
+class TransectSegment:
+    index: int
+    p0: tuple[float, float]
+    p1: tuple[float, float]
     length: float
     tx: float
     ty: float
     nx: float
     ny: float
+
+
+@dataclass
+class TransectGeometry:
+    transect_id: int
+    name: str | None
+    vertices: list[tuple[float, float]]
+    segments: list[TransectSegment]
+    length: float
     npts: int | None = None
     spacing: float | None = None
+    segment_nintervals: list[int] | None = None
     source: str | None = None
+
+
+def _make_transect_geometry(
+    transect_id: int,
+    name: str | None,
+    coords,
+    *,
+    npts: int | None = None,
+    spacing: float | None = None,
+    segment_nintervals: list[int] | None = None,
+    source: str | None = None,
+) -> TransectGeometry:
+    vertices = [(float(c[0]), float(c[1])) for c in coords]
+    if len(vertices) < 2:
+        raise ValueError(f"Transect {transect_id} has fewer than 2 coordinates")
+
+    segments: list[TransectSegment] = []
+    total_length = 0.0
+    for j, (p0, p1) in enumerate(zip(vertices[:-1], vertices[1:])):
+        dx = p1[0] - p0[0]
+        dy = p1[1] - p0[1]
+        length = math.hypot(dx, dy)
+        if length <= 0.0:
+            raise ValueError(
+                f"Transect {transect_id} has coincident vertices at indices {j} and {j + 1}"
+            )
+        tx = dx / length
+        ty = dy / length
+        segments.append(
+            TransectSegment(j, p0, p1, length, tx, ty, -ty, tx)
+        )
+        total_length += length
+
+    return TransectGeometry(
+        transect_id=int(transect_id),
+        name=name,
+        vertices=vertices,
+        segments=segments,
+        length=total_length,
+        npts=npts,
+        spacing=spacing,
+        segment_nintervals=segment_nintervals,
+        source=source,
+    )
 
 
 def decode_transect_gaugeno(gaugeno: int) -> tuple[int, int]:
@@ -148,58 +199,29 @@ def _read_geojson_transect(
     transects_path: str | Path,
     transect_id: int,
 ) -> TransectGeometry:
-    """Read one transect feature from a GeoJSON file."""
+    """Read one oriented LineString transect from a GeoJSON file."""
     transects_path = Path(transects_path)
     with transects_path.open("r", encoding="utf-8") as fobj:
         gj = json.load(fobj)
 
-    features = gj.get("features", [])
-    for feat in features:
+    for feat in gj.get("features", []):
         props = feat.get("properties", {})
         tid = props.get("transect_id")
-        if tid is None:
+        if tid is None or int(tid) != int(transect_id):
             continue
-        if int(tid) != int(transect_id):
-            continue
-
         geom = feat.get("geometry", {})
-        coords = geom.get("coordinates", [])
-        if len(coords) < 2:
-            raise ValueError(
-                f"Transect {transect_id} in {transects_path} has fewer than 2 coordinates"
-            )
-
-        x0, y0 = coords[0]
-        x1, y1 = coords[-1]
-
-        dx = float(x1) - float(x0)
-        dy = float(y1) - float(y0)
-        length = math.hypot(dx, dy)
-        if length > 0.0:
-            tx = dx / length
-            ty = dy / length
-            nx = -ty
-            ny = tx
-        else:
-            tx = ty = nx = ny = 0.0
-
-        return TransectGeometry(
-            transect_id=int(tid),
-            name=props.get("name"),
-            x0=float(x0),
-            y0=float(y0),
-            x1=float(x1),
-            y1=float(y1),
-            length=float(props.get("length", length)),
-            tx=float(props.get("tx", tx)),
-            ty=float(props.get("ty", ty)),
-            nx=float(props.get("nx", nx)),
-            ny=float(props.get("ny", ny)),
-            npts=None if props.get("npts") is None else int(props.get("npts")),
-            spacing=None if props.get("spacing") is None else float(props.get("spacing")),
+        if geom.get("type") != "LineString":
+            raise ValueError(f"Transect {transect_id} is not a LineString")
+        raw_counts = props.get("segment_nintervals")
+        if isinstance(raw_counts, str):
+            raw_counts = json.loads(raw_counts)
+        return _make_transect_geometry(
+            int(tid), props.get("name"), geom.get("coordinates", []),
+            npts=None if props.get("npts") is None else int(props["npts"]),
+            spacing=None if props.get("spacing") is None else float(props["spacing"]),
+            segment_nintervals=None if raw_counts is None else [int(v) for v in raw_counts],
             source=f"geojson:{transects_path}",
         )
-
     raise ValueError(f"Transect {transect_id} not found in {transects_path}")
 
 
@@ -209,7 +231,7 @@ def _read_gpkg_transect(
     *,
     layer: str = "transects",
 ) -> TransectGeometry:
-    """Read one transect feature from a GPKG file."""
+    """Read one oriented LineString transect from a GPKG file."""
     try:
         import geopandas as gpd
     except ImportError as exc:
@@ -217,10 +239,8 @@ def _read_gpkg_transect(
 
     transects_path = Path(transects_path)
     gdf = gpd.read_file(transects_path, layer=layer)
-
     if "transect_id" not in gdf.columns:
         raise ValueError(f"{transects_path} layer={layer!r} lacks required column 'transect_id'")
-
     rows = gdf[gdf["transect_id"].astype(int) == int(transect_id)]
     if len(rows) == 0:
         raise ValueError(f"Transect {transect_id} not found in {transects_path}, layer={layer!r}")
@@ -229,43 +249,23 @@ def _read_gpkg_transect(
 
     row = rows.iloc[0]
     geom = row.geometry
-    coords = list(geom.coords)
-    if len(coords) < 2:
-        raise ValueError(
-            f"Transect {transect_id} in {transects_path} has fewer than 2 coordinates"
-        )
-
-    x0, y0 = coords[0]
-    x1, y1 = coords[-1]
-
-    dx = float(x1) - float(x0)
-    dy = float(y1) - float(y0)
-    length = math.hypot(dx, dy)
-    if length > 0.0:
-        tx = dx / length
-        ty = dy / length
-        nx = -ty
-        ny = tx
-    else:
-        tx = ty = nx = ny = 0.0
+    if geom is None or geom.is_empty or geom.geom_type != "LineString":
+        raise ValueError(f"Transect {transect_id} must have nonempty LineString geometry")
 
     def _get(name: str, default: Any = None) -> Any:
-        return row[name] if name in row.index else default
+        value = row[name] if name in row.index else default
+        if value is None or str(value).strip() in ("", "nan"):
+            return default
+        return value
 
-    return TransectGeometry(
-        transect_id=int(row["transect_id"]),
-        name=_get("name"),
-        x0=float(_get("x0", x0)),
-        y0=float(_get("y0", y0)),
-        x1=float(_get("x1", x1)),
-        y1=float(_get("y1", y1)),
-        length=float(_get("length", length)),
-        tx=float(_get("tx", tx)),
-        ty=float(_get("ty", ty)),
-        nx=float(_get("nx", nx)),
-        ny=float(_get("ny", ny)),
+    raw_counts = _get("segment_nintervals")
+    if isinstance(raw_counts, str):
+        raw_counts = json.loads(raw_counts)
+    return _make_transect_geometry(
+        int(row["transect_id"]), _get("name"), list(geom.coords),
         npts=None if _get("npts") is None else int(_get("npts")),
         spacing=None if _get("spacing") is None else float(_get("spacing")),
+        segment_nintervals=None if raw_counts is None else [int(v) for v in raw_counts],
         source=f"gpkg:{transects_path}:{layer}",
     )
 
@@ -437,6 +437,53 @@ def _cumulative_time_integral(time: np.ndarray, values: np.ndarray) -> np.ndarra
     return out
 
 
+def _segment_interval_counts(
+    geometry: TransectGeometry,
+    ngauges: int,
+) -> list[int]:
+    """Determine how many gauge intervals belong to each LineString segment."""
+    nintervals = ngauges - 1
+    nseg = len(geometry.segments)
+    if nintervals < nseg:
+        raise ValueError(
+            f"{ngauges} gauges cannot sample {nseg} segments while retaining every vertex"
+        )
+
+    if geometry.segment_nintervals is not None:
+        counts = list(geometry.segment_nintervals)
+        if len(counts) != nseg or sum(counts) != nintervals:
+            raise ValueError("Stored segment_nintervals are inconsistent with geometry/gauge count")
+        return counts
+
+    if geometry.spacing is not None:
+        counts = [max(1, int(math.ceil(seg.length / geometry.spacing))) for seg in geometry.segments]
+        if sum(counts) == nintervals:
+            return counts
+
+    # Canonical input GPKGs normally do not store sampling metadata. Infer the
+    # interval allocation that makes segment spacings as uniform as possible,
+    # subject to at least one interval per segment and the known total count.
+    # This exactly recovers the common case and is deterministic. Derived
+    # GaugeSet geometry can store segment_nintervals to remove any ambiguity.
+    counts = [1] * nseg
+    for _ in range(nintervals - nseg):
+        # Split the segment whose current interval spacing is largest.
+        j = max(range(nseg), key=lambda k: geometry.segments[k].length / counts[k])
+        counts[j] += 1
+    return counts
+
+
+def _segment_point_ranges(counts: list[int]) -> list[tuple[int, int]]:
+    """Inclusive gauge-index range for each segment."""
+    ranges = []
+    i0 = 0
+    for nint in counts:
+        i1 = i0 + nint
+        ranges.append((i0, i1))
+        i0 = i1
+    return ranges
+
+
 def compute_transect_discharge(
     outdir: str | Path,
     transect_id: int,
@@ -454,35 +501,14 @@ def compute_transect_discharge(
     hmin: float = 0.0,
     require_contiguous: bool = True,
 ) -> dict[str, Any]:
-    """
-    Compute bulk and solid discharge through one transect from raw gauge files.
+    """Compute bulk and solid discharge through one transect.
 
-    Preferred usage
-    ---------------
-    Provide `transects_path`, which should point to a GeoJSON or GPKG line
-    layer exported from GaugeSet.
+    With ``transects_path``, LineStrings may contain any number of vertices.
+    Discharge is integrated segment-by-segment using the exact constant unit
+    normal of each piecewise-linear segment. A gauge at an interior vertex is
+    shared by the integrations on its two adjacent segments.
 
-    Fallback usage
-    --------------
-    If `transects_path` is omitted, you must provide:
-        nx, ny, ds
-
-    Returns
-    -------
-    dict with keys
-        time
-        discharge
-        cumulative_discharge
-        solid_discharge
-        cumulative_solid_discharge
-        qn_matrix
-        qn_solid_matrix
-        point_indices
-        gauge_files
-        geometry
-        ds
-        nx
-        ny
+    The ``nx, ny, ds`` fallback remains for legacy straight transects.
     """
     files = find_transect_gauge_files(outdir, transect_id)
     if not files:
@@ -490,7 +516,6 @@ def compute_transect_discharge(
 
     point_indices = [idx for idx, _ in files]
     gauge_files = [path for _, path in files]
-
     if require_contiguous:
         expected = list(range(point_indices[0], point_indices[0] + len(point_indices)))
         if point_indices != expected:
@@ -499,16 +524,54 @@ def compute_transect_discharge(
                 f"found {point_indices[:10]}{'...' if len(point_indices) > 10 else ''}"
             )
 
+    raw_traces = [
+        read_gauge_file(path, time_col=time_col, h_col=h_col, hu_col=hu_col,
+                        hv_col=hv_col, hm_col=hm_col)
+        for path in gauge_files
+    ]
+    common_t, mats = _interp_to_common_times(raw_traces, keys=("h", "hu", "hv", "hm"))
+    h = mats["h"]
+    hu = mats["hu"]
+    hv = mats["hv"]
+    hm = mats["hm"]
+    wet = h > hmin
+
     geometry: TransectGeometry | None = None
+    qn_mat = np.zeros_like(hu)
+    qn_solid_mat = np.zeros_like(hu)
+
     if transects_path is not None:
         geometry = read_transect_geometry(transects_path, transect_id, layer=layer)
-        nx_use = geometry.nx
-        ny_use = geometry.ny
+        counts = _segment_interval_counts(geometry, len(files))
+        ranges = _segment_point_ranges(counts)
+        discharge = np.zeros(common_t.size, dtype=float)
+        solid_discharge = np.zeros(common_t.size, dtype=float)
 
-        if len(files) > 1:
-            ds_use = geometry.length / (len(files) - 1)
-        else:
-            ds_use = 0.0
+        # qn_mat is primarily diagnostic. At a shared vertex there are two
+        # valid segment normals; the entry stored here uses the segment to the
+        # right (except at the final endpoint). The integration below does not
+        # rely on this convention: each segment recomputes qn with its own normal.
+        for j, (seg, (i0, i1), nint) in enumerate(zip(geometry.segments, ranges, counts)):
+            sl = slice(i0, i1 + 1)
+            qn = hu[sl, :] * seg.nx + hv[sl, :] * seg.ny
+            if hmin > 0.0:
+                qn = np.where(wet[sl, :], qn, 0.0)
+            un = np.zeros_like(qn)
+            un[wet[sl, :]] = qn[wet[sl, :]] / h[sl, :][wet[sl, :]]
+            qn_solid = np.zeros_like(qn)
+            qn_solid[wet[sl, :]] = hm[sl, :][wet[sl, :]] * un[wet[sl, :]]
+
+            ds_seg = seg.length / nint
+            discharge += np.trapezoid(qn, dx=ds_seg, axis=0)
+            solid_discharge += np.trapezoid(qn_solid, dx=ds_seg, axis=0)
+
+            # Diagnostic matrices: later segment overwrites the shared vertex.
+            qn_mat[sl, :] = qn
+            qn_solid_mat[sl, :] = qn_solid
+
+        ds_use: float | None = None
+        nx_use: float | None = None
+        ny_use: float | None = None
     else:
         if nx is None or ny is None or ds is None:
             raise ValueError(
@@ -517,66 +580,31 @@ def compute_transect_discharge(
         nx_use = float(nx)
         ny_use = float(ny)
         ds_use = float(ds)
-
-    traces: list[dict[str, np.ndarray]] = []
-    for path in gauge_files:
-        g = read_gauge_file(
-            path,
-            time_col=time_col,
-            h_col=h_col,
-            hu_col=hu_col,
-            hv_col=hv_col,
-            hm_col=hm_col,
-        )
-
-        qn = g["hu"] * nx_use + g["hv"] * ny_use
-
-        un = np.zeros_like(qn)
-        wet = g["h"] > hmin
-        un[wet] = qn[wet] / g["h"][wet]
-
-        qn_solid = np.zeros_like(qn)
-        qn_solid[wet] = g["hm"][wet] * un[wet]
-
+        qn_mat = hu * nx_use + hv * ny_use
         if hmin > 0.0:
-            qn = np.where(wet, qn, 0.0)
-
-        traces.append(
-            {
-                "time": g["time"],
-                "qn": qn,
-                "qn_solid": qn_solid,
-            }
-        )
-
-    common_t, mats = _interp_to_common_times(traces, keys=("qn", "qn_solid"))
-    qn_mat = mats["qn"]
-    qn_solid_mat = mats["qn_solid"]
-
-    if len(files) == 1:
-        discharge = qn_mat[0, :].copy()
-        solid_discharge = qn_solid_mat[0, :].copy()
-    else:
-        discharge = np.trapezoid(qn_mat, dx=ds_use, axis=0)
-        solid_discharge = np.trapezoid(qn_solid_mat, dx=ds_use, axis=0)
+            qn_mat = np.where(wet, qn_mat, 0.0)
+        un = np.zeros_like(qn_mat)
+        un[wet] = qn_mat[wet] / h[wet]
+        qn_solid_mat[wet] = hm[wet] * un[wet]
+        if len(files) == 1:
+            discharge = qn_mat[0, :].copy()
+            solid_discharge = qn_solid_mat[0, :].copy()
+        else:
+            discharge = np.trapezoid(qn_mat, dx=ds_use, axis=0)
+            solid_discharge = np.trapezoid(qn_solid_mat, dx=ds_use, axis=0)
+        counts = None
 
     cumulative_discharge = _cumulative_time_integral(common_t, discharge)
     cumulative_solid_discharge = _cumulative_time_integral(common_t, solid_discharge)
-
     return {
-        "time": common_t,
-        "discharge": discharge,
+        "time": common_t, "discharge": discharge,
         "cumulative_discharge": cumulative_discharge,
         "solid_discharge": solid_discharge,
         "cumulative_solid_discharge": cumulative_solid_discharge,
-        "qn_matrix": qn_mat,
-        "qn_solid_matrix": qn_solid_mat,
-        "point_indices": point_indices,
-        "gauge_files": gauge_files,
-        "geometry": geometry,
-        "ds": ds_use,
-        "nx": nx_use,
-        "ny": ny_use,
+        "qn_matrix": qn_mat, "qn_solid_matrix": qn_solid_mat,
+        "point_indices": point_indices, "gauge_files": gauge_files,
+        "geometry": geometry, "segment_nintervals": counts,
+        "ds": ds_use, "nx": nx_use, "ny": ny_use,
     }
 
 
@@ -651,9 +679,16 @@ def write_transect_discharge(
             if transects_path is not None:
                 fobj.write(f"# transects_path: {Path(transects_path)}\n")
                 fobj.write(f"# layer: {layer}\n")
-            fobj.write(f"# nx: {result['nx']:.16e}\n")
-            fobj.write(f"# ny: {result['ny']:.16e}\n")
-            fobj.write(f"# ds: {result['ds']:.16e}\n")
+            if result["geometry"] is not None:
+                geom = result["geometry"]
+                fobj.write(f"# nvertices: {len(geom.vertices)}\n")
+                fobj.write(f"# nsegments: {len(geom.segments)}\n")
+                fobj.write(f"# length: {geom.length:.16e}\n")
+                fobj.write(f"# segment_nintervals: {result['segment_nintervals']}\n")
+            else:
+                fobj.write(f"# nx: {result['nx']:.16e}\n")
+                fobj.write(f"# ny: {result['ny']:.16e}\n")
+                fobj.write(f"# ds: {result['ds']:.16e}\n")
             fobj.write(f"# ngauges: {len(result['gauge_files'])}\n")
             fobj.write(f"# hmin: {float(hmin):.16e}\n")
             fobj.write(

@@ -22,7 +22,7 @@ Typical goals are to identify:
 - important subdomains or refinement regions;
 - source areas;
 - locations where point gauges are useful;
-- cross-valley or cross-channel transects where discharge or other integrated quantities will later be computed.
+- cross-valley or cross-channel transects, straight or piecewise-linear, where discharge or other integrated quantities will later be computed.
 
 The geometry created at this stage should generally be lightweight vector data rather than copies of the DEM.
 
@@ -160,7 +160,7 @@ gset.add_points_from_csv(
 
 ## 4. Creating transects in QGIS
 
-Transects are represented as two-point LineString features.
+Transects are represented as **oriented LineString features with two or more vertices**. A two-vertex LineString is a straight transect; additional vertices allow a transect to follow an arc or other piecewise-linear curve.
 
 ### QGIS procedure
 
@@ -175,20 +175,20 @@ Transects are represented as two-point LineString features.
 
 4. For each transect:
    - click the first endpoint;
-   - click the second endpoint;
+   - click one or more additional vertices to define the desired path;
    - finish the feature;
    - assign its `transect_id` and `name`.
 
-Each transect should contain **exactly two vertices**.
+Each transect must contain **at least two vertices**. The user should assign `transect_id` explicitly rather than relying on the GeoPackage feature ID (`fid`); this keeps gauge numbering stable and allows meaningful or special transect numbers.
 
-The line direction matters. If the transect goes from `p0` to `p1`, `geoflows` defines the unit tangent in that direction and the normal by a 90-degree counter-clockwise rotation:
+The line direction matters. For each segment from vertex `p_j` to `p_{j+1}`, `geoflows` defines the unit tangent in that direction and the segment normal by a 90-degree counter-clockwise rotation:
 
 ```text
 nx = -ty
 ny =  tx
 ```
 
-Reversing the LineString therefore reverses the sign convention for discharge.
+Reversing the LineString therefore reverses every segment normal and the sign convention for discharge. Normals belong to the `nvertices - 1` LineString segments, not to the sampled gauges.
 
 ### Canonical filename
 
@@ -218,10 +218,10 @@ transects_20260813.csv
 with:
 
 ```text
-transect_id,name,x1,y1,x2,y2
+transect_id,name,nvertices,length,x1,y1,x2,y2
 ```
 
-The exporter obtains endpoint coordinates directly from the LineString geometry and validates unique IDs, LineString geometry, and exactly two vertices.
+The exporter obtains all summary information directly from the canonical LineString geometry. `nvertices` is the number of GIS vertices, `length` is the total LineString length, and `(x1,y1)` and `(x2,y2)` are the first and last vertices. The exporter validates unique `transect_id` values, LineString geometry, and at least two vertices. These derived fields do not need to be maintained by the user in QGIS.
 
 If `t1` and/or `t2` attributes are present in the GeoPackage, they are
 also included in the CSV. If they are absent (or blank for a feature),
@@ -290,7 +290,9 @@ gset.add_transects_from_gpkg(
 )
 ```
 
-Specify exactly one of `spacing` or `npts`.
+Specify exactly one of `spacing` or `npts`. Every original GIS vertex is always included as a gauge location. Additional gauges are placed exactly on the individual LineString segments.
+
+With `spacing`, each geometric segment is sampled independently so that its actual gauge spacing is no larger than the requested value; shared vertices are represented by a single gauge. With `npts`, the requested total number of gauges must be at least `nvertices`, and extra sampling intervals are distributed approximately by segment length while retaining every vertex.
 
 Different transects can use different spacings:
 
@@ -359,13 +361,15 @@ write_transect_discharge(
 )
 ```
 
-For each gauge,
+For a LineString with vertices `p0, p1, ..., pN`, discharge is integrated **segment by segment**. On segment `j`,
 
 ```text
-qn = hu * nx + hv * ny
+qn = hu * nx_j + hv * ny_j
 ```
 
-is integrated along the transect using the trapezoidal rule.
+uses the exact constant unit normal of that straight GIS segment. The sampled gauges provide the numerical solution values needed for trapezoidal integration along the segment. A gauge located at an interior GIS vertex is shared by the two adjacent segment integrations: the same sampled flow value is used once with each segment normal. The total discharge is the sum of the segment integrals.
+
+This formulation reduces exactly to the original straight, two-vertex transect when `nvertices = 2`. The detailed shape of a reasonable cross-section is usually secondary for discharge: differences between nearby curves are related to storage change in the region between them.
 
 ---
 
@@ -410,7 +414,7 @@ QGIS inspection
  |                                      |
  +--> point gauge Points ---------------+
  |                                      |
- +--> two-point transect LineStrings ---+
+ +--> oriented transect LineStrings ----+
                                         |
                                         v
                               canonical .gpkg files
@@ -502,8 +506,8 @@ write_transect_discharge(
 1. **GeoPackage is canonical.** CSV is primarily for human inspection.
 2. Use matching version/date identifiers in canonical and inspection filenames.
 3. Point gauges are Point features with a preferred `gaugeno` attribute.
-4. Transects are two-point LineStrings with a `transect_id`.
-5. Transect direction matters because it determines discharge sign.
+4. Transects are oriented LineStrings with two or more vertices and an explicit `transect_id`.
+5. Transect direction matters because it determines discharge sign; each LineString segment has its own exact unit normal.
 6. Use transect IDs such as `10, 20, 30, ...`.
 7. Transect gauges use:
 
@@ -511,6 +515,6 @@ write_transect_discharge(
    gaugeno = transect_id * 1000 + point_index
    ```
 
-8. Let `geoflows` sample transects into gauge points rather than creating those points manually in QGIS.
+8. Let `geoflows` sample transects into gauge points rather than creating those points manually in QGIS. Every GIS vertex is retained as a gauge, and additional gauges lie exactly on the LineString segments.
 9. Prefer reading canonical `.gpkg` files directly from `setrun.py`.
 10. Generate CSV companions from the GPKG rather than maintaining the two independently.
