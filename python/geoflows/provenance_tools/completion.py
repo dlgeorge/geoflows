@@ -56,19 +56,27 @@ def check_simulation_complete(
     if nout is None or tfinal is None:
         return False, "Could not parse nout and/or tfinal from claw.data"
 
-    fort_ts = []
-    for p in outdir.glob("fort.t*"):
-        m = re.search(r"(\d{3,})$", p.name)  # fort.t0001 or fort.tck01717
-        if m:
-            fort_ts.append((int(m.group(1)), p))
+    # Only numbered output frames count. Checkpoint files such as
+    # fort.tck20240 are not frames, regardless of their trailing digits.
+    frames = {}
+    for path in outdir.glob("fort.t*"):
+        match = re.fullmatch(r"fort\.t(\d{4,})", path.name)
+        if match and path.is_file():
+            frames[int(match.group(1))] = path
 
-    if not fort_ts:
-        return False, "No fort.t* files found in output directory"
+    if not frames:
+        return False, "No numbered fort.t frame files found in output directory"
 
-    max_idx, last_path = max(fort_ts, key=lambda x: x[0])
+    # Require the expected frame itself, rather than accepting an unrelated
+    # later frame left in the directory from another run.
+    if nout not in frames:
+        return False, f"Expected final frame fort.t{nout:04d} not found (last frame index {max(frames)})"
 
-    if max_idx < nout:
-        return False, f"Last fort.t index {max_idx} < expected nout {nout}"
+    last_path = frames[nout]
+    max_idx = nout
+    q_path = outdir / ("fort.q" + last_path.name[len("fort.t"):])
+    if not q_path.is_file() or q_path.stat().st_size == 0:
+        return False, f"Missing or empty solution file {q_path.name} for final frame"
 
     t_last = read_time_from_fort_t(last_path)
     if t_last is None:
